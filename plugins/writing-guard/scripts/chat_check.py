@@ -3,10 +3,11 @@
 찾는 것
   - 풀지 않은 약어: 사용자가 이 대화에서 쓴 적 없고, 누구나 아는 약어도 아니고, 답변 안에서 풀어 쓰지도 않은 것
   - 앞 대화 참조: "위 2번", "아까 말한", "그거"처럼 앞 맥락을 기억해야 읽히는 말
-  - 국문 AI 말투: im-not-ai humanize-scan의 실측 신호 6개 중 채팅에 맞는 3개
-    (C-8 "A가 아니라 B" 대구 2회+, C-11 연결어미 뒤 쉼표 3회+, I-4 문단 끝 당위 2회+)
-  - 영문 AI 말투와 채팅 상투구: em dash 남발, not X but Y, "Great question" 같은 말
+  - 채팅 상투구: "좋은 질문입니다", "Great question" 같은 말
 결과는 다음 사용자 메시지 때 훅이 짧게 알린다.
+
+쉼표, 대구, 당위 같은 문체 신호의 횟수는 세지 않는다. 횟수 지적은 문장을 기계적으로 끊게 만들어
+글을 오히려 나쁘게 했다. 문서 문체는 style_check.py가 보고서·논문 기준으로 따로 점검한다.
 """
 from __future__ import annotations
 
@@ -30,18 +31,12 @@ BACK_REFERENCE = re.compile(
     r"위\s*\d+\s*번|아까\s*(?:말한|그|본)|앞서\s*말한\s*(?:것|거|그)|(?<![가-힣])그거(?:[는를가도]|요)?(?![가-힣])"
 )
 ENTRY_TYPE = re.compile(r'"type"\s*:\s*"(?:user|assistant)"')
-KO_CONTRAST = re.compile(r"(?:이|가|게|것이)\s*아니라|(?:인가|일까)\s*,\s*[^?.]{1,20}(?:인가|일까)")
-KO_CONNECTIVE_COMMA = re.compile(r"[가-힣](?:고|며|지만|면서|아서|어서),\s")
-KO_MUST_ENDING = re.compile(r"해야\s*(?:한다|합니다)\.?\s*$")
-EN_CONTRAST = re.compile(r"\bnot (?:just |only |merely )?[\w-]+(?: [\w-]+){0,3}, but\b|\bisn't (?:just )?[\w-]+(?: [\w-]+){0,3}\s*[—–-]+\s*it's\b", re.I)
-EM_DASH = "—"
 CHAT_RESIDUE = re.compile(
     r"Great question|I hope this helps|Let me know if|Certainly!|You're absolutely right|Here's the thing|"
     r"좋은 질문|도움이 되(?:었|셨)(?:길|으면)|궁금한 점이 있으시면 언제든",
     re.I,
 )
 
-THRESHOLDS = {"contrast": 2, "connective_comma": 3, "must_ending": 2, "em_dash": 3, "en_contrast": 2}
 SHOWN_MAX = 5
 
 
@@ -136,26 +131,9 @@ def _style_issues(reply: str) -> list[str]:
     back = unquoted(BACK_REFERENCE, prose)
     if back:
         issues.append(f"앞 대화 참조: {', '.join(dict.fromkeys(back))} (대상의 이름과 한 줄 설명으로 다시 쓴다)")
-    counts = {
-        "contrast": len(unquoted(KO_CONTRAST, prose)),
-        "connective_comma": len(unquoted(KO_CONNECTIVE_COMMA, prose)),
-        "must_ending": sum(1 for para in re.split(r"\n\s*\n", prose) if KO_MUST_ENDING.search(para.strip())),
-        "em_dash": prose.count(EM_DASH),
-        "en_contrast": len(EN_CONTRAST.findall(prose)),
-    }
-    labels = {
-        "contrast": "'A가 아니라 B' 대구 {n}회",
-        "connective_comma": "연결어미(-고, -며, -지만 등) 뒤 쉼표 {n}회",
-        "must_ending": "문단 끝 당위('~해야 한다') {n}회",
-        "em_dash": "em dash(—) {n}회",
-        "en_contrast": "'not X, but Y' 대구 {n}회",
-    }
-    tells = [labels[key].format(n=n) for key, n in counts.items() if n >= THRESHOLDS[key]]
     residue = list(dict.fromkeys(unquoted(CHAT_RESIDUE, prose)))
     if residue:
-        tells.append(f"채팅 상투구: {', '.join(residue)}")
-    if tells:
-        issues.append("AI 말투 신호: " + "; ".join(tells))
+        issues.append(f"AI 말투 신호: 채팅 상투구: {', '.join(residue)}")
     return issues
 
 

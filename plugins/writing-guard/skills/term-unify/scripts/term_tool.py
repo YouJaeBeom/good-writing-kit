@@ -11,6 +11,11 @@
   render GLOSSARY [OUT.md]                   사람이 읽는 용어집 표를 만든다 (기본: GLOSSARY와 같은 폴더의 .md)
   register ROOT GLOSSARY                     ROOT/.claude/writing-guard.json에 용어집 경로를 등록해 전역 훅이 점검하게 한다
   lookup GLOSSARY WORD                       국문, 영문, 쓰지 않는 말에서 단어를 찾는다
+  office-replace FILE --from 정규식 --to 표기 [--apply] [--no-backup]
+                                             한글(.hwpx)·워드(.docx) 본문에서 표기를 바꾼다. --apply 없이는 몇 곳인지만
+                                             보여 준다. 바꾸기 전에 원본을 이름.bak-날짜.hwpx로 남기고, 댓글(메모)은 바꾸지 않는다.
+
+문서 파일은 .md .tex .txt 등과 한글(.hwpx)·워드(.docx) 문서다. 백업 폴더(_backup, old)와 .bak 파일은 뺀다.
 
 용어집 형식과 점검 로직은 플러그인의 scripts/term_rules.py와 같다.
 """
@@ -37,7 +42,9 @@ def _guard_dir() -> Path:
 GUARD_DIR = _guard_dir()
 sys.path.insert(0, str(GUARD_DIR))
 
-from prose import EXCLUDED_DIRS, extract, is_prose_name  # noqa: E402
+import office  # noqa: E402
+from doc_scan import SKIP_DIR, SKIP_FILE  # noqa: E402
+from prose import EXCLUDED_DIRS, is_prose_name, read_prose  # noqa: E402
 from term_rules import CONFIG_NAME, entries, find_hits, find_project, load_rules  # noqa: E402
 
 EN_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*")
@@ -61,8 +68,10 @@ def prose_files(root: Path, includes: list[str] | None = None) -> list[Path]:
     project = find_project(root)
     found = []
     for folder, dirs, names in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d not in EXCLUDED_DIRS)
+        dirs[:] = sorted(d for d in dirs if d not in EXCLUDED_DIRS and not SKIP_DIR.match(d))
         for name in sorted(names):
+            if SKIP_FILE.search(name):
+                continue
             path = Path(folder) / name
             rel = path.relative_to(root).as_posix()
             if not is_prose_name(path):
@@ -76,8 +85,8 @@ def prose_files(root: Path, includes: list[str] | None = None) -> list[Path]:
 
 
 def prose_lines(path: Path, keep_commands: bool = False) -> list[str]:
-    text = path.read_text(encoding="utf-8", errors="replace")
-    return extract(text, path.suffix, keep_commands=keep_commands).splitlines()
+    """본문 줄. 한글·워드 문서는 문단 하나가 한 줄이다."""
+    return read_prose(path, keep_commands=keep_commands).split("\n")
 
 
 def where(path: Path, root: Path, line_no: int) -> str:
@@ -409,6 +418,21 @@ def lookup(path: Path, word: str) -> list[dict]:
 # ---------------------------------------------------------------- CLI
 
 
+def office_replace(path: Path, pattern: str, replacement: str, apply: bool, backup: bool) -> str:
+    if not office.is_office(path):
+        raise ValueError(f"{path.name}: 한글(.hwpx)·워드(.docx) 문서만 다룬다. 다른 문서는 Edit로 고친다")
+    report = office.replace_text(path, re.compile(pattern), replacement, apply=apply, backup=backup)
+    lines = [f"{'바꿈' if apply else '바꿀 곳'} {report.replaced}건 ({path.name})"]
+    if report.backup:
+        lines.append(f"백업: {report.backup}")
+    if report.unresolved:
+        lines.append(f"서식 경계에 걸쳐 바꾸지 못한 곳 {len(report.unresolved)}건. 한글·워드에서 직접 고친다:")
+        lines += [f"  …{snippet}…" for snippet in report.unresolved[:LIMIT]]
+    if not apply and report.replaced:
+        lines.append("--apply를 붙이면 바꾼다.")
+    return "\n".join(lines)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -444,6 +468,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("lookup")
     p.add_argument("glossary", type=Path)
     p.add_argument("word")
+    p = sub.add_parser("office-replace")
+    p.add_argument("file", type=Path)
+    p.add_argument("--from", dest="pattern", required=True)
+    p.add_argument("--to", dest="replacement", required=True)
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--no-backup", action="store_true")
     return parser
 
 
@@ -454,7 +484,7 @@ def main(argv: list[str] | None = None) -> int:
             report = scan(args.root.resolve(), args.include)
             print(json.dumps(report, ensure_ascii=False, indent=1) if args.json else scan_markdown(report))
             if report["files"] == 0:
-                print(f"경고: {args.root} 아래에서 문서 파일(.md .tex .txt 등)을 찾지 못했다.", file=sys.stderr)
+                print(f"경고: {args.root} 아래에서 문서 파일(.md .tex .txt .hwpx .docx 등)을 찾지 못했다.", file=sys.stderr)
         elif args.command == "init":
             print(init(args.glossary))
         elif args.command == "add":
@@ -480,7 +510,9 @@ def main(argv: list[str] | None = None) -> int:
             for e in hits:
                 print(f"{e['ko']} <-> {e['en']}   (쓰지 않는 말: {e['avoid'] or '-'})\n    {e['meaning']}")
             return 0 if hits else 1
-    except (ValueError, OSError, KeyError, TypeError) as exc:
+        elif args.command == "office-replace":
+            print(office_replace(args.file, args.pattern, args.replacement, args.apply, not args.no_backup))
+    except (ValueError, OSError, KeyError, TypeError, re.error) as exc:
         print(f"오류: {exc}", file=sys.stderr)
         return 2
     return 0

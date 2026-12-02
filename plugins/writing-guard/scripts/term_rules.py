@@ -8,7 +8,10 @@
 level V는 위반(반드시 고침), R은 문맥 검토, E는 프로젝트가 정한 표기 규칙 위반으로 V처럼 다룬다.
 
 프로젝트 설정은 가장 가까운 상위 폴더의 .claude/writing-guard.json이다.
-  {"glossary": "docs/glossary.json", "exclude": ["drafts/**"], "humanize": true}
+  {"glossary": "docs/glossary.json", "exclude": ["drafts/**"], "humanize": true,
+   "profile": "academic", "style": true}
+  profile: 문체 점검 기준. "academic"(보고서·논문)이나 "general". 없으면 .tex .docx .hwpx는 academic, 나머지는 general.
+  style: false이면 보고서·논문 문체 점검(style_check.py)을 끈다.
 설정 파일이 없어도 .claude/glossary.json이 있으면 그 용어집을 쓴다.
 """
 from __future__ import annotations
@@ -47,6 +50,8 @@ class ProjectConfig:
     glossary: Path | None
     exclude: tuple[str, ...]
     humanize: bool
+    profile: str | None = None
+    style: bool = True
 
     def excludes(self, path: Path) -> bool:
         try:
@@ -111,6 +116,8 @@ def find_project(start: Path, home: Path | None = None) -> ProjectConfig | None:
                 glossary=glossary_path,
                 exclude=tuple(config.get("exclude", ())),
                 humanize=bool(config.get("humanize", True)),
+                profile=config.get("profile") if isinstance(config.get("profile"), str) else None,
+                style=bool(config.get("style", True)),
             )
         if default.exists():
             return ProjectConfig(root=folder, glossary=default, exclude=(), humanize=True)

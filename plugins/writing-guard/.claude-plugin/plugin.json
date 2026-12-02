@@ -1,7 +1,7 @@
 {
   "name": "writing-guard",
-  "version": "1.0.0",
-  "description": "문서와 채팅 답변의 AI 말투·약어·용어를 점검하는 훅, 용어 통일(term-unify)·설명 기준(clear-explain) 스킬",
+  "version": "1.1.0",
+  "description": "보고서·논문 문체와 용어를 점검하는 훅(한글 .hwpx·워드 .docx 포함), 문체 점검(academic-style)·용어 통일(term-unify)·설명 기준(clear-explain) 스킬",
   "author": {
     "name": "YouJaeBeom",
     "url": "https://github.com/YouJaeBeom"
@@ -15,9 +15,13 @@
     "humanize",
     "terminology",
     "glossary",
-    "hooks"
+    "hooks",
+    "academic",
+    "hwpx",
+    "docx"
   ],
   "skills": [
+    "./skills/academic-style",
     "./skills/term-unify",
     "./skills/clear-explain"
   ]

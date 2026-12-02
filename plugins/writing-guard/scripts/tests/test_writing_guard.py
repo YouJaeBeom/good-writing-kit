@@ -88,6 +88,16 @@ def test_added_blocks_counts_only_new_words_inside_a_changed_line():
     assert prose.measure(blocks) == (2, 0)
 
 
+def test_word_substitution_is_checked_but_not_counted_as_new_writing():
+    old = "데이터를 모아 데이터 분포를 본다. " * 30
+    new = old.replace("데이터", "자료")
+    blocks = prose.added_blocks(old, new)
+    assert blocks and prose.measure(blocks) == (0, 0)
+    assert "자료를" in blocks[0].lines
+    rewritten = prose.added_blocks("모델은 좋다.", "모델은 검색 단계마다 편향을 다르게 키운다.")
+    assert prose.measure(rewritten)[0] > 0
+
+
 def test_measure_splits_korean_and_english_lines():
     blocks = prose.added_blocks("", "한국어 문장입니다.\nAn English sentence here.")
     assert prose.measure(blocks) == (len("한국어문장입니다."), 4)
@@ -103,7 +113,8 @@ def test_is_prose_path_skips_agent_files_and_dependencies(tmp_path):
 def test_large_blocks_skip_token_diff():
     old = " ".join(f"w{i}" for i in range(prose.MAX_DIFF_TOKENS + 1))
     new = old + " extra"
-    assert prose._added_tokens(old.split(), new.split()) == list(range(len(new.split())))
+    everything = list(range(len(new.split())))
+    assert prose._added_tokens(old.split(), new.split()) == (everything, everything)
 
 
 # ---------------------------------------------------------------- term_rules
@@ -148,7 +159,8 @@ def test_korean_paragraph_triggers_instruction_once_then_stop_blocks(tmp_path, c
     doc = tmp_path / "doc.md"
     out = run(capsys, guard.on_post_edit, edit(doc, "", KO_PARAGRAPH))
     context = out["hookSpecificOutput"]["additionalContext"]
-    assert "AI 말투 점검 필요" in context and "humanize-scan" in context and "humanizer" not in context
+    assert "문체 점검 필요" in context and "humanize-scan" in context and "humanizer" not in context
+    assert "academic-style" not in context  # .md는 general 프로파일
     assert run(capsys, guard.on_post_edit, edit(doc, KO_PARAGRAPH, KO_PARAGRAPH + "\n추가 문장.")) is None
     blocked = run(capsys, guard.on_stop, {"session_id": "s1"})
     assert blocked["decision"] == "block" and "doc.md" in blocked["reason"]
@@ -317,7 +329,7 @@ def test_broken_glossary_warns_but_still_counts(tmp_path, capsys):
     project = tmp_path / "p"
     make_project(project, [{"pattern": "(unclosed", "level": "V", "hint": ""}])
     context = run(capsys, guard.on_post_edit, edit(project / "a.md", "", KO_PARAGRAPH))["hookSpecificOutput"]["additionalContext"]
-    assert "용어집" in context and "읽지 못해" in context and "AI 말투 점검 필요" in context
+    assert "용어집" in context and "읽지 못해" in context and "문체 점검 필요" in context
     assert run(capsys, guard.on_stop, {"session_id": "s1"})["decision"] == "block"
 
 
@@ -428,15 +440,14 @@ def test_back_references_skip_quoted_examples():
     assert any("위 2번" in i and "그거" in i for i in issues)
 
 
-def test_korean_and_english_ai_tells():
+def test_chat_check_reports_residue_but_not_style_counts():
     reply = (
         "속도가 아니라 정확도가 중요하다. 양이 아니라 질이 핵심이다.\n\n"
         "파일을 읽고, 규칙을 적용하며, 결과를 쓰지만, 끝나지 않는다.\n\n"
         "It is not just a tool, but a partner — fast — and calm — sure. Great question!"
     )
-    issue = next(i for i in chat_check.find_issues(reply, []) if i.startswith("AI 말투 신호"))
-    for part in ("대구 2회", "쉼표 3회", "em dash(—) 3회", "Great question"):
-        assert part in issue, part
+    issues = chat_check.find_issues(reply, [])
+    assert issues == ["AI 말투 신호: 채팅 상투구: Great question"]
     assert chat_check.find_issues("짧고 담백한 답변입니다.", []) == []
 
 
@@ -454,13 +465,13 @@ def test_stop_records_feedback_and_next_prompt_reports_it(tmp_path, capsys):
     assert run(capsys, guard.on_prompt, {"session_id": "s1", "prompt": "또", "cwd": str(tmp_path)}) is None
 
 
-def test_reminder_is_sent_on_first_turn_and_every_tenth(tmp_path, capsys):
+def test_reminder_is_sent_only_on_first_turn(tmp_path, capsys):
     sent = []
     for turn in range(1, 21):
         out = run(capsys, guard.on_prompt, {"session_id": "s1", "prompt": "질문", "cwd": str(tmp_path)})
         if out:
             sent.append(turn)
-    assert sent == [1, 10, 20]
+    assert sent == [1]
 
 
 def test_chat_check_can_be_turned_off_and_uses_known_terms(tmp_path, capsys):

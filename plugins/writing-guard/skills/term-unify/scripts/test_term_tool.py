@@ -112,3 +112,52 @@ def test_validate_and_add_survive_entries_without_id(tmp_path):
     ]}]}, ensure_ascii=False), encoding="utf-8")
     assert any("빠진 필드" in p for p in term_tool.validate(glossary))
     assert term_tool.main(["add", str(glossary), "--group", "t", "--id", "new", "--ko", "다"]) == 0
+
+
+# ---------------------------------------------------------------- 한글·워드 문서
+
+
+def _docx(path: Path, *paragraphs: str) -> Path:
+    import zipfile
+
+    body = "".join(f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in paragraphs)
+    xml = f'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>'
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", xml)
+    return path
+
+
+def test_scan_and_check_read_office_documents(tmp_path):
+    _docx(tmp_path / "plan.docx", "정치 성향을 분석함", "정치성향 분포를 봄")
+    (tmp_path / "_backup").mkdir()
+    _docx(tmp_path / "_backup" / "old.docx", "정치성향")
+    _docx(tmp_path / "plan.bak-1.docx", "정치성향")
+    report = term_tool.scan(tmp_path)
+    assert report["files"] == 1
+    assert [(c["spaced"], c["joined"]) for c in report["korean_spacing"]] == [("정치 성향", "정치성향")]
+    glossary = tmp_path / "g.json"
+    term_tool.init(glossary)
+    glossary.write_text(json.dumps({"groups": [{"title": "t", "entries": [
+        {"id": "x", "ko": "정치 성향", "rules": [{"pattern": "정치성향", "level": "V", "hint": "'정치 성향'"}]}
+    ]}]}, ensure_ascii=False), encoding="utf-8")
+    lines, bad = term_tool.check(glossary, [tmp_path / "plan.docx"])
+    assert bad and lines[0].startswith("plan.docx:2 [V]")
+
+
+def test_office_replace_previews_then_applies(tmp_path, capsys):
+    doc = _docx(tmp_path / "plan.docx", "정치성향 분포를 봄")
+    assert term_tool.main(["office-replace", str(doc), "--from", "정치성향", "--to", "정치 성향"]) == 0
+    assert "바꿀 곳 1건" in capsys.readouterr().out
+    assert term_tool.main(["office-replace", str(doc), "--from", "정치성향", "--to", "정치 성향", "--apply"]) == 0
+    out = capsys.readouterr().out
+    assert "바꿈 1건" in out and "백업:" in out
+    assert "정치 성향 분포를 봄" in prose.read_prose(doc)
+    assert term_tool.main(["office-replace", str(tmp_path / "a.md"), "--from", "x", "--to", "y"]) == 2
+
+
+def test_office_replace_reports_bad_regex_and_open_document(tmp_path, capsys):
+    doc = _docx(tmp_path / "plan.docx", "정치성향 분포를 봄")
+    assert term_tool.main(["office-replace", str(doc), "--from", "(", "--to", "x", "--apply"]) == 2
+    (tmp_path / "~$plan.docx").write_text("", encoding="utf-8")
+    assert term_tool.main(["office-replace", str(doc), "--from", "정치성향", "--to", "정치 성향", "--apply"]) == 2
+    assert "열려 있다" in capsys.readouterr().err
