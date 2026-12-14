@@ -85,6 +85,15 @@ Files the hook does not check: anything under `.claude/`, `node_modules/` or tem
 | `~/.claude/writing-guard-known-terms.txt` | Names that are not treated as abbreviations, such as project or conference names, separated by spaces |
 | `<project>/.claude/writing-guard.json` | Per-project options: `{"style": false}` (no style check), `{"profile": "academic"}` (hold every document to report and paper style), `{"exclude": ["drafts/**"]}`, `{"glossary": "docs/glossary.json"}`, `{"documents": [{"path": "plan", "type": "proposal"}]}` (written by `doc-start`) |
 
+## claude.ai (web, desktop app, mobile)
+
+Hooks do not run in claude.ai chats, so the same rules ship as two pieces built from `plugins/writing-guard/rules/`:
+
+- `claude-ai/personal-preferences.txt`: the chat rules. Paste it into the personal preferences field in claude.ai settings.
+- `claude-ai/good-writing.zip`: the report, paper and proposal rules as one skill, with a checklist Claude runs itself before sending. Upload it as a skill.
+
+Skills uploaded to claude.ai also sync into Claude Code. The skill says not to use it when `writing-guard` is installed, so the two do not overlap. After changing the rules, run `python3 claude-ai/build.py` to rebuild both files.
+
 ## Update
 
 Run the install command again, or:
