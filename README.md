@@ -1,6 +1,6 @@
 # good-writing-kit
 
-Claude Code가 쓰는 보고서·논문에서 AI 말투를 걷어내고, 프로젝트 용어를 통일하고, 답변의 약어를 풀어 쓰게 하는 플러그인 묶음입니다. 한글(.hwpx)과 워드(.docx) 문서도 점검합니다. 아래 명령 한 줄로 설치합니다.
+Claude Code의 채팅 답변과 보고서·논문에서 AI 말투를 걷어내고, 프로젝트 용어를 통일하는 플러그인 묶음입니다. 채팅 답변과 문서에 서로 다른 기준을 적용합니다. 한글(.hwpx)과 워드(.docx) 문서도 점검합니다. 아래 명령 한 줄로 설치합니다.
 
 ## Install
 
@@ -13,9 +13,10 @@ You can also install from inside Claude Code:
 ```
 /plugin marketplace add YouJaeBeom/good-writing-kit
 /plugin install writing-guard@good-writing-kit
-/plugin install humanize-korean@good-writing-kit
 /plugin install humanizer@good-writing-kit
 ```
+
+`humanize-korean` (im-not-ai) is no longer part of this kit. It rewrites Korean toward column and essay style and undoes the formal vocabulary and bulleted endings that reports and papers need. If an earlier version installed it, remove it with `claude plugin uninstall humanize-korean@good-writing-kit`.
 
 Requirements: Claude Code (installed and logged in), git, and Python 3.8 or later. The plugins load in the next Claude Code session.
 
@@ -23,29 +24,46 @@ Requirements: Claude Code (installed and logged in), git, and Python 3.8 or late
 
 | Plugin | What it does | Source |
 |---|---|---|
-| `writing-guard` | Hooks that check reports, papers and chat replies (including `.hwpx` and `.docx`), plus the `academic-style`, `term-unify` and `clear-explain` skills | this repository |
-| `humanize-korean` | Rewrites Korean text that reads as machine-written (im-not-ai) | [epoko77-ai/im-not-ai](https://github.com/epoko77-ai/im-not-ai) |
-| `humanizer` | Rewrites English text that reads as machine-written | [blader/humanizer](https://github.com/blader/humanizer) |
+| `writing-guard` | Separate rules for chat replies and for reports and papers, hooks that check both (including `.hwpx` and `.docx`), plus the `chat-style`, `academic-style` and `term-unify` skills | this repository |
+| `humanizer` | Rewrites English text that reads as machine-written. Use it after translating a finished Korean draft into English. | [blader/humanizer](https://github.com/blader/humanizer) |
 
-The marketplace points to the original repositories for `humanize-korean` and `humanizer`, so their updates come from their authors. If one of them is already installed from another marketplace, `install.sh` leaves it alone.
+`writing-guard` never forces a rewriting skill to run. The marketplace points to their original repositories, so their updates come from their authors. If one of them is already installed from another marketplace, `install.sh` leaves it alone.
 
 ## How writing-guard works
 
+writing-guard treats chat replies and documents differently.
+
+- Chat replies follow `rules/chat-rules.md`: the conclusion first (a short "핵심 요약" for longer replies), bullets, polite `해요체`, sentences under about 80 characters, domain terms kept in English, abbreviations spelled out. The hook only reports problems on the next turn.
+- Reports and papers follow `rules/doc-rules.md`: the document's own ending style, formal vocabulary, the project glossary. Style and glossary violations block the reply until fixed.
+
 | When | What the hook does |
 |---|---|
-| A session starts | Adds the writing rules in `plugins/writing-guard/rules/writing-rules.md` to the session. Skips this if `~/.claude/CLAUDE.md` already contains them. |
-| You send a message | Shows the explanation rules on the first turn, and what the previous reply got wrong. Saves a text snapshot of the project's documents (`.md`, `.tex`, `.txt`, `.hwpx`, `.docx` and similar) so the end of the reply can see what changed. A message such as "그대로 써줘" or "원문 유지" turns off the document check for that turn. |
-| Claude edits a file | Checks the new lines of `.md`, `.tex`, `.txt`, `.rst`, `.org` and `.adoc` files for report and paper style (`scripts/style_check.py`) and against the project glossary, and counts new prose. |
-| A skill runs | Marks the Korean or English text as checked. |
-| Claude finishes a reply | Compares the project's documents with the snapshot, which catches `.hwpx` and `.docx` files changed by scripts and files written by shell commands, and runs the same checks on the new text. It stops Claude from finishing, at most twice, when a style violation or glossary violation is still in the file, or when one reply added more than 300 Korean characters or 60 English words without running `academic-style` (reports and papers), `humanize-scan` (other Korean text) or `humanizer` (English). It also scans the chat reply for unexplained abbreviations, references such as "위 2번" that need earlier context, and chat filler. Everything runs locally with regular expressions and uses no tokens. |
+| A session starts | Adds the chat rules (`rules/chat-rules.md`). Skips this if `~/.claude/CLAUDE.md` already contains them. In a project with document folders declared by `doc-start`, it also adds the document rules (`rules/doc-rules.md`) right away. |
+| You send a message | Reports what the previous reply got wrong, and names the project glossary on the first turn. Saves a text snapshot of the project's documents (`.md`, `.tex`, `.txt`, `.hwpx`, `.docx` and similar) so the end of the reply can see what changed. A message such as "그대로 써줘" or "원문 유지" turns off the document check for that turn. |
+| Claude edits a file | Checks the new lines of `.md`, `.tex`, `.txt`, `.rst`, `.org` and `.adoc` files for style (`scripts/style_check.py`) and against the project glossary. The first time a report or paper is edited in a session, it adds the document rules (`rules/doc-rules.md`). |
+| Claude finishes a reply | Compares the project's documents with the snapshot, which catches `.hwpx` and `.docx` files changed by scripts and files written by shell commands, and runs the same checks. It stops Claude from finishing, at most twice, while a style or glossary violation is still in the file. It also scans the chat reply for unexplained abbreviations, references such as "위 2번" that need earlier context, chat filler, sentences over 80 characters and `합니다체` endings, and reports them on the next turn. Everything runs locally with regular expressions and uses no tokens. |
 
 ### Report and paper style
 
-`.tex`, `.docx` and `.hwpx` files use the `academic` profile; other files use `general` unless the project sets `"profile": "academic"`.
+These files use the `academic` profile: `.tex`, `.docx` and `.hwpx`, and Markdown files whose front matter says `type: paper`, `type: report` or `type: proposal` (also 논문, 보고서, 제안서, 계획서, 연구계획서). Other files use `general` unless the project sets `"profile": "academic"`.
 
-- Violations (block until fixed): colloquial Korean in academic text (잰다, 따져 본다, 엄청, 근데), polite endings mixed into a `~다` or `~함` document, double passives (되어진다), stock hype (새로운 지평, 게임 체인저). `general` checks only the last two.
-- Review items (reported, not blocking): inflated modifiers (획기적, 혁신적), translationese (~에 있어서, ~하는 것이 가능하다), chains of `의`, sentences over 200 characters, repeated "A가 아니라 B", repeated summaries.
-- Not flagged: formal Sino-Korean verbs (측정한다, 분석한다), bulleted `~함/~임` endings, and commas after connective endings. These are normal in Korean academic writing.
+```markdown
+---
+title: 2027 연구계획서
+type: proposal
+---
+```
+
+`type: proposal` is held to bulleted `~함/~임` endings; a `~다` sentence in it is reported for review.
+
+- Violations (block until fixed):
+  - colloquial Korean in academic text (잰다, 따져 본다, 엄청, 근데)
+  - verbs the field does not use (결과를 센다 → 집계한다, 실험을 돌린다 → 수행한다); the full list is in `rules/doc-rules.md`
+  - polite endings mixed into a `~다` or `~함` document
+  - double passives (되어진다) and stock hype (새로운 지평, 게임 체인저). `general` checks only these two.
+- Review items (reported, not blocking): inflated modifiers (획기적, 혁신적), vague metaphors (초석, 청사진, 마중물), stacked hedges (~로 보이며 ~일 수 있음), translationese (~에 있어서, ~하는 것이 가능하다), chains of `의`, sentences over 200 characters, repeated "A가 아니라 B", repeated summaries.
+- Not flagged: formal Sino-Korean verbs (측정한다, 분석한다), bulleted `~함/~임` endings, sentences that end in a noun (단위는 토큰 수), and commas after connective endings. These are normal in Korean academic writing.
+- Not detectable by regular expressions, so left to the `academic-style` skill: noun strings with an unclear relation (에이전트 리뷰 → 에이전트가 작성한 리뷰).
 
 Run the checker by hand with `python3 plugins/writing-guard/scripts/style_check.py <file>`.
 
@@ -53,9 +71,10 @@ Files the hook does not check: anything under `.claude/`, `node_modules/` or tem
 
 ## Skills
 
+- `doc-start`: start report, paper or proposal work. Say `/doc-start proposal plan/` or "제안서 작업할게, plan 폴더야". It records the folder and type in `.claude/writing-guard.json` (`"documents": [{"path": "plan", "type": "proposal"}]`), reads the document rules and glossary, reports the current violation and review counts with up to three examples, and then starts the work you asked for: sentence edits, logic edits, or a first draft. Files in a declared folder are checked as that type even without front matter, including `.hwpx` and `.docx`. From the next session on, the document rules are loaded as soon as Claude Code opens in that project.
 - `academic-style`: the standard for reports, papers and research proposals. It lists what to keep (formal vocabulary, the document's ending style, long sentences that carry logic) and what to fix, with before-and-after examples, and edits `.hwpx`/`.docx` files through `term_tool.py office-replace`.
 - `term-unify`: say "용어 통일 스킬 적용해줘" while working in a project. It reads `.hwpx` and `.docx` files and can replace terms in them, keeping a backup of the original. Claude collects spelling variants, synonyms and undefined abbreviations from the documents, asks you which form to keep, and writes `glossary.json` with a readable `glossary.md`. It fixes the text only after you confirm the number of changes, then registers the glossary so the hook checks new writing against it.
-- `clear-explain`: rules for explanations. Expand abbreviations you have not used yourself, use the project's own terms, give each thing one name, and write each reply so it makes sense without the earlier conversation.
+- `chat-style`: the detailed chat standard behind `rules/chat-rules.md`, with a before-and-after example and a checklist to run before sending. Use it when you ask Claude to explain something again more simply.
 
 ## Settings
 
@@ -63,9 +82,8 @@ Files the hook does not check: anything under `.claude/`, `node_modules/` or tem
 |---|---|
 | `~/.claude/writing-guard.off` | Turns off every writing-guard hook |
 | `~/.claude/writing-guard-chat.off` | Turns off the chat reply check |
-| `~/.claude/writing-guard-reminder.off` | Turns off the first-turn explanation reminder |
 | `~/.claude/writing-guard-known-terms.txt` | Names that are not treated as abbreviations, such as project or conference names, separated by spaces |
-| `<project>/.claude/writing-guard.json` | Per-project options: `{"humanize": false}` (no skill requirement), `{"style": false}` (no style check), `{"profile": "academic"}` (hold every document to report and paper style), `{"exclude": ["drafts/**"]}`, `{"glossary": "docs/glossary.json"}` |
+| `<project>/.claude/writing-guard.json` | Per-project options: `{"style": false}` (no style check), `{"profile": "academic"}` (hold every document to report and paper style), `{"exclude": ["drafts/**"]}`, `{"glossary": "docs/glossary.json"}`, `{"documents": [{"path": "plan", "type": "proposal"}]}` (written by `doc-start`) |
 
 ## Update
 
@@ -82,7 +100,6 @@ Use the names shown by `claude plugin list`:
 
 ```
 claude plugin uninstall writing-guard@good-writing-kit
-claude plugin uninstall humanize-korean@good-writing-kit
 claude plugin uninstall humanizer@good-writing-kit
 claude plugin marketplace remove good-writing-kit
 ```
@@ -99,4 +116,4 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q plugins/writing-guard
 
 ## License
 
-`writing-guard` is released under the MIT License. `humanize-korean` (im-not-ai, by epoko77-ai) and `humanizer` (by blader) are separate projects under their own MIT licenses. This repository only links to them.
+`writing-guard` is released under the MIT License. `humanizer` (by blader) is a separate project under its own MIT license. This repository only links to it.

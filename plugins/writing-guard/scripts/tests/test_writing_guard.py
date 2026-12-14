@@ -15,7 +15,9 @@ import prose  # noqa: E402
 import term_rules  # noqa: E402
 import writing_guard as guard  # noqa: E402
 
-KO_PARAGRAPH = "이 연구는 기사 정치 성향을 판정하는 여러 에이전트의 결과를 모아 최종 판정을 내리는 방법을 제안한다. " * 8
+KO_PARAGRAPH = "이 연구는 기사 정치 성향을 판정하는 여러 에이전트의 판정을 종합해 최종 판정을 내리는 방법을 제안한다. " * 8
+VIOLATION = "이 결과는 다시 확인되어진다."  # 이중 피동: 모든 문서에서 위반(V)
+DOC_RULES_HEAD = "# 보고서·논문 작성 기준"
 EN_PARAGRAPH = "This study proposes a method that aggregates several agent judgments into one final label. " * 6
 
 
@@ -26,7 +28,6 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(guard, "CLAUDE_HOME", home / ".claude")
     monkeypatch.setattr(guard, "STATE_DIR", home / ".claude" / "state" / "writing-guard")
     monkeypatch.setattr(guard, "OFF_SWITCH", home / ".claude" / "writing-guard.off")
-    monkeypatch.setattr(guard, "REMINDER_OFF", home / ".claude" / "writing-guard-reminder.off")
     monkeypatch.setattr(guard, "CHAT_OFF", home / ".claude" / "writing-guard-chat.off")
     monkeypatch.setattr(guard, "KNOWN_TERMS", home / ".claude" / "writing-guard-known-terms.txt")
     monkeypatch.setattr(prose, "TMP_PREFIXES", ())
@@ -81,26 +82,17 @@ def test_tex_extract_drops_cite_math_and_comments():
     assert "결과는" in out and "끝" in out
 
 
-def test_added_blocks_counts_only_new_words_inside_a_changed_line():
-    blocks = prose.added_blocks("모델은 좋은 결과를 낸다.", "모델은 매우 좋은 결과를 낸다.")
-    assert [b.text for b in blocks] == ["매우"]
-    assert blocks[0].korean and blocks[0].lines == "모델은 매우 좋은 결과를 낸다."
-    assert prose.measure(blocks) == (2, 0)
+def test_added_blocks_returns_only_changed_lines():
+    old = "첫 줄은 그대로다.\n모델은 좋은 결과를 낸다.\n끝 줄도 그대로다."
+    new = "첫 줄은 그대로다.\n모델은 매우 좋은 결과를 낸다.\n끝 줄도 그대로다."
+    assert [b.lines for b in prose.added_blocks(old, new)] == ["모델은 매우 좋은 결과를 낸다."]
 
 
-def test_word_substitution_is_checked_but_not_counted_as_new_writing():
+def test_word_substitution_lines_are_still_checked():
     old = "데이터를 모아 데이터 분포를 본다. " * 30
-    new = old.replace("데이터", "자료")
-    blocks = prose.added_blocks(old, new)
-    assert blocks and prose.measure(blocks) == (0, 0)
-    assert "자료를" in blocks[0].lines
-    rewritten = prose.added_blocks("모델은 좋다.", "모델은 검색 단계마다 편향을 다르게 키운다.")
-    assert prose.measure(rewritten)[0] > 0
-
-
-def test_measure_splits_korean_and_english_lines():
-    blocks = prose.added_blocks("", "한국어 문장입니다.\nAn English sentence here.")
-    assert prose.measure(blocks) == (len("한국어문장입니다."), 4)
+    blocks = prose.added_blocks(old, old.replace("데이터", "자료"))
+    assert blocks and "자료를" in blocks[0].lines
+    assert prose.added_blocks(old, old) == []
 
 
 def test_is_prose_path_skips_agent_files_and_dependencies(tmp_path):
@@ -114,7 +106,7 @@ def test_large_blocks_skip_token_diff():
     old = " ".join(f"w{i}" for i in range(prose.MAX_DIFF_TOKENS + 1))
     new = old + " extra"
     everything = list(range(len(new.split())))
-    assert prose._added_tokens(old.split(), new.split()) == (everything, everything)
+    assert prose._changed_tokens(old.split(), new.split()) == everything
 
 
 # ---------------------------------------------------------------- term_rules
@@ -142,7 +134,7 @@ def test_find_project_prefers_config_and_stops_at_home(tmp_path):
         json.dumps({"glossary": "docs/g.json", "exclude": ["drafts/**"], "humanize": False}), encoding="utf-8"
     )
     config = term_rules.find_project(project / "docs" / "a.md")
-    assert config.glossary == project / "docs" / "g.json" and config.humanize is False
+    assert config.glossary == project / "docs" / "g.json"  # 없어진 humanize 키가 남아 있어도 무시한다
     assert config.excludes(project / "drafts" / "x.md") and not config.excludes(project / "docs" / "a.md")
     assert term_rules.find_project(tmp_path / "home" / "a.md") is None
 
@@ -152,91 +144,87 @@ def test_find_project_uses_default_glossary_without_config(tmp_path):
     assert term_rules.find_project(tmp_path / "p" / "a.md").glossary == glossary
 
 
-# ---------------------------------------------------------------- guard: humanize
+# ---------------------------------------------------------------- guard: 문서 점검
 
 
-def test_korean_paragraph_triggers_instruction_once_then_stop_blocks(tmp_path, capsys):
+def test_new_writing_without_violation_needs_no_skill(tmp_path, capsys):
     doc = tmp_path / "doc.md"
-    out = run(capsys, guard.on_post_edit, edit(doc, "", KO_PARAGRAPH))
-    context = out["hookSpecificOutput"]["additionalContext"]
-    assert "문체 점검 필요" in context and "humanize-scan" in context and "humanizer" not in context
-    assert "academic-style" not in context  # .md는 general 프로파일
-    assert run(capsys, guard.on_post_edit, edit(doc, KO_PARAGRAPH, KO_PARAGRAPH + "\n추가 문장.")) is None
-    blocked = run(capsys, guard.on_stop, {"session_id": "s1"})
-    assert blocked["decision"] == "block" and "doc.md" in blocked["reason"]
+    assert run(capsys, guard.on_post_edit, edit(doc, "", KO_PARAGRAPH)) is None
+    assert run(capsys, guard.on_post_edit, edit(tmp_path / "en.md", "", EN_PARAGRAPH)) is None
+    assert run(capsys, guard.on_stop, {"session_id": "s1"}) is None
 
 
-def test_stop_gives_up_after_max_blocks(tmp_path, capsys):
-    run(capsys, guard.on_post_edit, edit(tmp_path / "doc.md", "", EN_PARAGRAPH))
+def test_style_violation_blocks_then_gives_up(tmp_path, capsys):
+    out = run(capsys, guard.on_post_edit, edit(tmp_path / "doc.md", "", VIOLATION))
+    assert "[문체 위반]" in out["hookSpecificOutput"]["additionalContext"]
     for _ in range(guard.MAX_BLOCKS):
         assert run(capsys, guard.on_stop, {"session_id": "s1"})["decision"] == "block"
     final = run(capsys, guard.on_stop, {"session_id": "s1"})
-    assert "systemMessage" in final and "humanizer" in final["systemMessage"]
+    assert "문체 위반 1건" in final["systemMessage"] and "doc.md" in final["systemMessage"]
     assert run(capsys, guard.on_stop, {"session_id": "s1"}) is None
 
 
-def test_skill_clears_only_its_language_and_ignores_apply_edits(tmp_path, capsys):
-    ko_doc, en_doc = tmp_path / "ko.md", tmp_path / "en.md"
-    run(capsys, guard.on_post_edit, edit(ko_doc, "", KO_PARAGRAPH))
-    run(capsys, guard.on_post_edit, edit(en_doc, "", EN_PARAGRAPH))
-    run(capsys, guard.on_post_skill, {"session_id": "s1", "tool_input": {"skill": "humanize-scan"}})
-    blocked = run(capsys, guard.on_stop, {"session_id": "s1"})
-    assert "humanizer" in blocked["reason"] and "humanize-scan" not in blocked["reason"]
-    run(capsys, guard.on_post_skill, {"session_id": "s1", "tool_input": {"skill": "humanizer"}})
-    rewritten = KO_PARAGRAPH.replace("제안한다", "내놓는다")
-    run(capsys, guard.on_post_edit, edit(ko_doc, KO_PARAGRAPH, rewritten))  # 교정본 반영은 집계하지 않는다
-    assert run(capsys, guard.on_stop, {"session_id": "s1"}) is None
-
-
-def test_write_counts_only_the_difference_from_original_file(tmp_path, capsys):
+def test_write_checks_only_the_difference_from_original_file(tmp_path, capsys):
     doc = tmp_path / "doc.md"
     payload = {
         "session_id": "s1",
         "tool_name": "Write",
-        "tool_input": {"file_path": str(doc), "content": KO_PARAGRAPH + "\n짧은 줄."},
-        "tool_response": {"originalFile": KO_PARAGRAPH},
+        "tool_input": {"file_path": str(doc), "content": VIOLATION + "\n짧은 줄."},
+        "tool_response": {"originalFile": VIOLATION},
     }
-    doc.write_text(KO_PARAGRAPH + "\n짧은 줄.", encoding="utf-8")
+    doc.write_text(VIOLATION + "\n짧은 줄.", encoding="utf-8")
     assert run(capsys, guard.on_post_edit, payload) is None
     assert run(capsys, guard.on_stop, {"session_id": "s1"}) is None
 
 
 def test_non_prose_and_excluded_files_are_ignored(tmp_path, capsys):
-    assert run(capsys, guard.on_post_edit, edit(tmp_path / "a.py", "", EN_PARAGRAPH)) is None
+    assert run(capsys, guard.on_post_edit, edit(tmp_path / "a.py", "", VIOLATION)) is None
     project = tmp_path / "p"
     make_project(project, [], config={"exclude": ["drafts/**"]})
     (project / "drafts").mkdir()
-    assert run(capsys, guard.on_post_edit, edit(project / "drafts" / "x.md", "", EN_PARAGRAPH)) is None
+    assert run(capsys, guard.on_post_edit, edit(project / "drafts" / "x.md", "", VIOLATION)) is None
     assert run(capsys, guard.on_stop, {"session_id": "s1"}) is None
 
 
-def test_project_can_turn_humanize_off(tmp_path, capsys):
-    project = tmp_path / "p"
-    make_project(project, [], config={"humanize": False})
-    assert run(capsys, guard.on_post_edit, edit(project / "a.md", "", EN_PARAGRAPH)) is None
-    assert run(capsys, guard.on_stop, {"session_id": "s1"}) is None
+def test_academic_edit_injects_doc_rules_once_per_session(tmp_path, capsys):
+    assert run(capsys, guard.on_post_edit, edit(tmp_path / "README.md", "", KO_PARAGRAPH)) is None
+    first = run(capsys, guard.on_post_edit, edit(tmp_path / "intro.tex", "", KO_PARAGRAPH))
+    assert DOC_RULES_HEAD in first["hookSpecificOutput"]["additionalContext"]
+    assert run(capsys, guard.on_post_edit, edit(tmp_path / "method.tex", "", KO_PARAGRAPH)) is None
+    other = run(capsys, guard.on_post_edit, edit(tmp_path / "intro.tex", "", KO_PARAGRAPH, session="s2"))
+    assert DOC_RULES_HEAD in other["hookSpecificOutput"]["additionalContext"]
+
+
+def test_proposal_frontmatter_uses_gaejo_and_domain_verbs(tmp_path, capsys):
+    doc = tmp_path / "plan.md"
+    text = "---\ntype: proposal\n---\n각 모델의 결과를 센다. 이 방법은 빠르다.\n"
+    out = run(capsys, guard.on_post_edit, edit(doc, "", text))
+    context = out["hookSpecificOutput"]["additionalContext"]
+    assert DOC_RULES_HEAD in context and "[문체 위반]" in context and "집계한다" in context
+    assert "개조식 문서에 해라체" in context  # R(검토)로만 알린다
+    blocked = run(capsys, guard.on_stop, {"session_id": "s1"})
+    assert "센다" in blocked["reason"] and "해라체" not in blocked["reason"]  # 해라체 혼입은 막지 않는다
 
 
 # ---------------------------------------------------------------- guard: prompt
 
 
-def test_skip_request_turns_off_counting_for_the_turn(tmp_path, capsys):
+def test_skip_request_turns_off_checks_for_the_turn(tmp_path, capsys):
     out = run(capsys, guard.on_prompt, {"session_id": "s1", "prompt": "이 문단 원문 유지해서 넣어줘", "cwd": str(tmp_path)})
     assert guard.SKIP_NOTE in out["hookSpecificOutput"]["additionalContext"]
-    assert run(capsys, guard.on_post_edit, edit(tmp_path / "doc.md", "", KO_PARAGRAPH)) is None
+    assert run(capsys, guard.on_post_edit, edit(tmp_path / "doc.md", "", VIOLATION)) is None
     assert run(capsys, guard.on_stop, {"session_id": "s1"}) is None
     run(capsys, guard.on_prompt, {"session_id": "s1", "prompt": "다음 절 써줘", "cwd": str(tmp_path)})
-    assert run(capsys, guard.on_post_edit, edit(tmp_path / "doc2.md", "", KO_PARAGRAPH)) is not None
+    assert run(capsys, guard.on_post_edit, edit(tmp_path / "doc2.md", "", VIOLATION)) is not None
 
 
-def test_prompt_reminder_mentions_project_glossary_and_can_be_turned_off(tmp_path, capsys):
+def test_prompt_mentions_project_glossary_only_on_first_turn(tmp_path, capsys):
     project = tmp_path / "p"
     glossary = make_project(project, [])
     out = run(capsys, guard.on_prompt, {"session_id": "s1", "prompt": "설명해줘", "cwd": str(project)})
-    context = out["hookSpecificOutput"]["additionalContext"]
-    assert "설명 기준" in context and str(glossary) in context
-    guard.REMINDER_OFF.write_text("", encoding="utf-8")
-    assert run(capsys, guard.on_prompt, {"session_id": "s1", "prompt": "설명해줘", "cwd": str(project)}) is None
+    assert str(glossary) in out["hookSpecificOutput"]["additionalContext"]
+    for _ in range(3):
+        assert run(capsys, guard.on_prompt, {"session_id": "s1", "prompt": "설명해줘", "cwd": str(project)}) is None
 
 
 # ---------------------------------------------------------------- guard: terms
@@ -325,11 +313,11 @@ def test_term_hit_on_non_adjacent_changed_lines_blocks_until_fixed(tmp_path, cap
     assert run(capsys, guard.on_stop, {"session_id": "s1"})["decision"] == "block"
 
 
-def test_broken_glossary_warns_but_still_counts(tmp_path, capsys):
+def test_broken_glossary_warns_and_style_check_still_runs(tmp_path, capsys):
     project = tmp_path / "p"
     make_project(project, [{"pattern": "(unclosed", "level": "V", "hint": ""}])
-    context = run(capsys, guard.on_post_edit, edit(project / "a.md", "", KO_PARAGRAPH))["hookSpecificOutput"]["additionalContext"]
-    assert "용어집" in context and "읽지 못해" in context and "문체 점검 필요" in context
+    context = run(capsys, guard.on_post_edit, edit(project / "a.md", "", VIOLATION))["hookSpecificOutput"]["additionalContext"]
+    assert "용어집" in context and "읽지 못해" in context and "[문체 위반]" in context
     assert run(capsys, guard.on_stop, {"session_id": "s1"})["decision"] == "block"
 
 
@@ -342,13 +330,16 @@ def test_broken_project_config_is_ignored_with_warning(tmp_path, capsys):
     assert "프로젝트 설정" in context and guard.SKIP_NOTE in context
 
 
-def test_corrupt_or_unknown_state_is_reset(capsys):
+def test_corrupt_or_unknown_state_is_reset(tmp_path, capsys):
     guard.STATE_DIR.mkdir(parents=True, exist_ok=True)
     corrupt = guard.STATE_DIR / "s1.json"
-    corrupt.write_text('{"ko_chars": 33', encoding="utf-8")
+    corrupt.write_text('{"blocks": 1', encoding="utf-8")
     assert run(capsys, guard.on_stop, {"session_id": "s1"}) is None
     assert not corrupt.exists()
-    corrupt.write_text('{"ko_chars": 400, "future_field": 1}', encoding="utf-8")
+    doc = tmp_path / "doc.md"
+    doc.write_text(VIOLATION, encoding="utf-8")
+    state = {"style_open": [[str(doc), "확인되어진다", "설명"]], "ko_chars": 400, "future_field": 1}
+    corrupt.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
     assert run(capsys, guard.on_stop, {"session_id": "s1"})["decision"] == "block"
 
 
@@ -448,7 +439,21 @@ def test_chat_check_reports_residue_but_not_style_counts():
     )
     issues = chat_check.find_issues(reply, [])
     assert issues == ["AI 말투 신호: 채팅 상투구: Great question"]
-    assert chat_check.find_issues("짧고 담백한 답변입니다.", []) == []
+    assert chat_check.find_issues("짧고 담백한 답변이에요.", []) == []
+
+
+def test_chat_check_flags_long_sentences_and_hapsho_but_not_tables_or_quotes():
+    long_sentence = "자동 업데이트로 받은 x64 binary가 Rosetta 환경에서 필요한 명령을 쓰지 못해 실행되지 않았고, 그래서 arm64 binary를 직접 받아 넣어서 고쳤어요."
+    reply = (
+        f"- {long_sentence}\n- 확인했습니다.\n"
+        "| 표 | " + "칸 내용 " * 30 + "|\n"
+        "> 인용 블록은 입니다.\n"
+        '"좋은 결과입니다" 라고 쓰지 않아요.'
+    )
+    issues = chat_check.find_issues(reply, [])
+    assert len(issues) == 2
+    assert issues[0].startswith(f"{chat_check.LONG_CHAT_SENTENCE}자를 넘는 문장 1개")
+    assert issues[1].startswith("합니다체 문장 1개") and "확인했습니다" in issues[1]
 
 
 def test_stop_records_feedback_and_next_prompt_reports_it(tmp_path, capsys):
@@ -456,22 +461,12 @@ def test_stop_records_feedback_and_next_prompt_reports_it(tmp_path, capsys):
         human("설명해줘"),
         assistant({"type": "text", "text": "XYZ를 고쳤고 위 2번도 처리했다."}),
     ])
-    first = run(capsys, guard.on_prompt, {"session_id": "s1", "prompt": "설명해줘", "cwd": str(tmp_path)})
-    assert guard.REMINDER in first["hookSpecificOutput"]["additionalContext"]
+    assert run(capsys, guard.on_prompt, {"session_id": "s1", "prompt": "설명해줘", "cwd": str(tmp_path)}) is None
     assert run(capsys, guard.on_stop, {"session_id": "s1", "transcript_path": str(transcript), "cwd": str(tmp_path)}) is None
     second = run(capsys, guard.on_prompt, {"session_id": "s1", "prompt": "다음", "cwd": str(tmp_path)})
     context = second["hookSpecificOutput"]["additionalContext"]
-    assert guard.FEEDBACK_HEAD in context and "XYZ" in context and "위 2번" in context and guard.REMINDER in context
+    assert guard.FEEDBACK_HEAD in context and "XYZ" in context and "위 2번" in context
     assert run(capsys, guard.on_prompt, {"session_id": "s1", "prompt": "또", "cwd": str(tmp_path)}) is None
-
-
-def test_reminder_is_sent_only_on_first_turn(tmp_path, capsys):
-    sent = []
-    for turn in range(1, 21):
-        out = run(capsys, guard.on_prompt, {"session_id": "s1", "prompt": "질문", "cwd": str(tmp_path)})
-        if out:
-            sent.append(turn)
-    assert sent == [1]
 
 
 def test_chat_check_can_be_turned_off_and_uses_known_terms(tmp_path, capsys):
@@ -489,7 +484,7 @@ def test_chat_check_can_be_turned_off_and_uses_known_terms(tmp_path, capsys):
 def test_chat_check_failure_does_not_skip_document_check(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(guard, "read_transcript", lambda _p: (_ for _ in ()).throw(RuntimeError("bad transcript")))
     transcript = write_transcript(tmp_path / "t.jsonl", [human("질문")])
-    run(capsys, guard.on_post_edit, edit(tmp_path / "doc.md", "", KO_PARAGRAPH))
+    run(capsys, guard.on_post_edit, edit(tmp_path / "doc.md", "", VIOLATION))
     blocked = run(capsys, guard.on_stop, {"session_id": "s1", "transcript_path": str(transcript)})
     assert blocked["decision"] == "block"
 
@@ -511,19 +506,113 @@ def test_plugin_component_files_are_not_counted(tmp_path):
     plugin = tmp_path / "kit" / "plugins" / "wg"
     (plugin / ".claude-plugin").mkdir(parents=True)
     (tmp_path / "kit" / ".claude-plugin").mkdir()
-    assert not prose.is_prose_path(plugin / "rules" / "writing-rules.md")
+    assert not prose.is_prose_path(plugin / "rules" / "chat-rules.md")
     assert not prose.is_prose_path(plugin / "skills" / "x" / "references" / "notes.md")
     assert prose.is_prose_path(tmp_path / "kit" / "README.md")
     assert prose.is_prose_path(plugin / "README.md")
 
 
-def test_session_start_injects_rules_unless_claude_md_has_them(tmp_path, capsys, monkeypatch):
-    rules = tmp_path / "writing-rules.md"
+def test_session_start_injects_chat_rules_unless_claude_md_has_them(tmp_path, capsys, monkeypatch):
+    rules = tmp_path / "chat-rules.md"
     rules.write_text("# 글쓰기: AI 말투 제거\n규칙 본문", encoding="utf-8")
-    monkeypatch.setattr(guard, "RULES_FILE", rules)
+    monkeypatch.setattr(guard, "CHAT_RULES", rules)
     monkeypatch.setattr(guard, "USER_CLAUDE_MD", guard.CLAUDE_HOME / "CLAUDE.md")
     out = run(capsys, guard.on_session_start, {})
     assert out["hookSpecificOutput"]["hookEventName"] == "SessionStart"
     assert "규칙 본문" in out["hookSpecificOutput"]["additionalContext"]
     guard.USER_CLAUDE_MD.write_text("# 다른 규칙\n\n# 글쓰기: AI 말투 제거\n...", encoding="utf-8")
     assert run(capsys, guard.on_session_start, {}) is None
+
+
+def test_plugin_rules_files_exist_and_split_chat_from_documents():
+    chat = guard.CHAT_RULES.read_text(encoding="utf-8")
+    doc = guard.DOC_RULES.read_text(encoding="utf-8")
+    assert chat.startswith("# 채팅 답변 기준") and "해요체" in chat
+    assert doc.startswith(DOC_RULES_HEAD) and "type: proposal" in doc
+
+
+def test_prompt_still_reports_when_snapshot_fails(tmp_path, capsys, monkeypatch):
+    chat = guard.STATE_DIR / "s1.chat.json"
+    guard.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    chat.write_text(json.dumps({"turns": 1, "feedback": ["XYZ 약어"], "doc_rules_pending": True}), encoding="utf-8")
+    monkeypatch.setattr(guard.doc_scan, "take", lambda *a, **k: (_ for _ in ()).throw(guard.HookTimeout("slow")))
+    project = tmp_path / "proj"
+    project.mkdir()
+    context = run(capsys, guard.on_prompt, {"session_id": "s1", "prompt": "다음", "cwd": str(project)})
+    context = context["hookSpecificOutput"]["additionalContext"]
+    assert "XYZ" in context and DOC_RULES_HEAD in context and "스냅숏을 찍지 못해" in context
+
+
+def test_compact_resets_doc_rules_so_they_are_sent_again(tmp_path, capsys):
+    run(capsys, guard.on_post_edit, edit(tmp_path / "intro.tex", "", KO_PARAGRAPH))
+    assert run(capsys, guard.on_post_edit, edit(tmp_path / "more.tex", "", KO_PARAGRAPH)) is None
+    run(capsys, guard.on_session_start, {"session_id": "s1", "source": "compact"})
+    again = run(capsys, guard.on_post_edit, edit(tmp_path / "last.tex", "", KO_PARAGRAPH))
+    assert DOC_RULES_HEAD in again["hookSpecificOutput"]["additionalContext"]
+
+
+# ---------------------------------------------------------------- 문서 폴더 선언 (doc-start)
+
+import doc_start  # noqa: E402
+
+
+def declare(root: Path, folder: str, kind: str) -> None:
+    import contextlib
+    import io
+
+    (root / folder).mkdir(parents=True, exist_ok=True)
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert doc_start.main([kind, str(root / folder), "--root", str(root)]) == 0
+
+
+def test_doc_start_records_folder_and_reports_counts(tmp_path, capsys):
+    root = tmp_path / "proj"
+    (root / "plan").mkdir(parents=True)
+    (root / "plan" / "a.md").write_text("- 각 모델의 결과를 센다\n- 성능을 측정함\n", encoding="utf-8")
+    assert doc_start.main(["제안서", str(root / "plan"), "--root", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "plan/ (제안서)" in out and "문서 1개: 위반 1건" in out and "센다" in out
+    config = json.loads((root / ".claude" / "writing-guard.json").read_text(encoding="utf-8"))
+    assert config["documents"] == [{"path": "plan", "type": "proposal"}]
+    assert doc_start.main(["paper", str(root / "plan"), "--root", str(root)]) == 0
+    assert doc_start.main(["--remove", str(root / "plan"), "--root", str(root)]) == 0
+    assert json.loads((root / ".claude" / "writing-guard.json").read_text(encoding="utf-8"))["documents"] == []
+    assert doc_start.main(["poem", str(root / "plan"), "--root", str(root)]) == 2
+
+
+def test_declared_folder_checks_as_proposal_without_frontmatter(tmp_path, capsys):
+    root = tmp_path / "proj"
+    declare(root, "plan", "proposal")
+    out = run(capsys, guard.on_post_edit, edit(root / "plan" / "a.md", "", "평가 데이터를 모음. 이 방법은 빠르다."))
+    context = out["hookSpecificOutput"]["additionalContext"]
+    assert "[문체 위반]" in context and "수집한다" in context and "개조식 문서에 해라체" in context
+    assert run(capsys, guard.on_post_edit, edit(root / "README.md", "", "평가 데이터를 모음.")) is None
+
+
+def test_session_start_in_declared_project_sends_doc_rules_once(tmp_path, capsys):
+    root = tmp_path / "proj"
+    declare(root, "paper", "paper")
+    out = run(capsys, guard.on_session_start, {"session_id": "s1", "cwd": str(root)})
+    context = out["hookSpecificOutput"]["additionalContext"]
+    assert "paper/ (논문)" in context and DOC_RULES_HEAD in context
+    assert run(capsys, guard.on_post_edit, edit(root / "paper" / "intro.tex", "", KO_PARAGRAPH)) is None
+    plain = run(capsys, guard.on_session_start, {"session_id": "s2", "cwd": str(tmp_path)})
+    assert plain is None or DOC_RULES_HEAD not in plain["hookSpecificOutput"]["additionalContext"]
+
+
+def test_snapshot_covers_only_declared_folders(tmp_path, capsys):
+    root = tmp_path / "proj"
+    declare(root, "plan", "proposal")
+    (root / "notes.md").write_text("메모", encoding="utf-8")
+    (root / "plan" / "a.md").write_text("- 성능을 측정함", encoding="utf-8")
+    run(capsys, guard.on_prompt, {"session_id": "s1", "prompt": "시작", "cwd": str(root)})
+    (root / "notes.md").write_text("메모\n결과가 확인되어진다.", encoding="utf-8")
+    assert run(capsys, guard.on_stop, {"session_id": "s1", "cwd": str(root)}) is None
+
+
+def test_invalid_documents_config_is_reported(tmp_path, capsys):
+    root = tmp_path / "proj"
+    (root / ".claude").mkdir(parents=True)
+    (root / ".claude" / "writing-guard.json").write_text('{"documents": [{"path": "x", "type": "poem"}]}', encoding="utf-8")
+    out = run(capsys, guard.on_session_start, {"session_id": "s1", "cwd": str(root)})
+    assert "프로젝트 설정" in out["hookSpecificOutput"]["additionalContext"]

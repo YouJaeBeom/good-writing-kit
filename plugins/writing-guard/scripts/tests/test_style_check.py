@@ -129,3 +129,126 @@ def test_cli_reports_file_and_line(tmp_path, capsys):
     assert code == 1 and "draft.md:3 [V]" in out and "측정" in out
     doc.write_text("단계마다 편향을 측정해야 함\n", encoding="utf-8")
     assert style.main([str(doc), "--profile", "academic"]) == 0
+
+
+# ---------------------------------------------------------------- 문서 종류(frontmatter)와 2.0 규칙
+
+
+@pytest.mark.parametrize(
+    ("front", "kind"),
+    [
+        ("type: proposal", "proposal"),
+        ("type: 연구계획서", "proposal"),
+        ('type: "논문"  # 학위논문', "paper"),
+        ("type: Report", "report"),
+        ("type: daily", None),
+        ("tags: [paper]", None),
+    ],
+)
+def test_doc_type_reads_markdown_frontmatter(tmp_path, front, kind):
+    doc = tmp_path / "a.md"
+    doc.write_text(f"---\ntitle: 초안\n{front}\n---\n본문", encoding="utf-8")
+    assert style.doc_type(doc) == kind
+    assert style.profile_for(doc, None) == ("academic" if kind else "general")
+
+
+def test_doc_type_ignores_non_markdown_and_body_text(tmp_path):
+    tex = tmp_path / "a.tex"
+    tex.write_text("---\ntype: paper\n---\n", encoding="utf-8")
+    body = tmp_path / "b.md"
+    body.write_text("본문\n---\ntype: paper\n---\n", encoding="utf-8")
+    assert style.doc_type(tex) is None and style.doc_type(body) is None
+    assert style.expected_register(tmp_path / "missing.md") is None
+
+
+def test_proposal_expects_gaejo_and_flags_haera_for_review(tmp_path):
+    doc = tmp_path / "plan.md"
+    doc.write_text("---\ntype: proposal\n---\n", encoding="utf-8")
+    assert style.expected_register(doc) == "gaejo"
+    hits = style.find_style_hits("단위는 토큰 수. 성능을 측정함. 이 방법은 기존 방법보다 빠르다.", "academic", "gaejo", strict=True)
+    assert [(h.rule, h.level) for h in hits] == [("register", "R")]
+    assert "빠르다" in hits[0].word
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "각 모델의 결과를 센다.",
+        "응답 수를 세어 비교함",
+        "실험을 돌렸다.",
+        "표본을 뽑아 분석함",
+        "중복 문서를 걸러낸 뒤 분석함",
+        "후보 모델을 골라 비교함",
+        "오류를 잡아낸다.",
+        "문서를 쪼개서 입력함",
+        "학습 데이터를 먹인다.",
+        "모델을 굴려 결과를 확인함",
+        "로그를 찍어 확인함",
+        "추론 서버를 띄운 뒤 측정함",
+        "전처리 파이프라인에 태워 정제함",
+        "임계값을 박아 둔다.",
+        "실험을 짜고 진행함",
+        "평가 데이터를 모음",
+        "데이터셋을 만든다.",
+        "레이블을 붙인 표본",
+        "오류를 고쳐 다시 측정함",
+        "기준선을 잡는다.",
+        "새 방법을 써 봄",
+        "원인을 알아본다.",
+    ],
+)
+def test_domain_verbs_are_violations_in_academic_text(line):
+    hits = [h for h in style.find_style_hits(line, "academic") if h.rule == "domain-verb"]
+    assert [h.level for h in hits] == ["V"], line
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "바람이 세다.", "실험을 세 번 반복함", "데이터를 셀 단위로 나눔", "기를 세우는 방식", "값을 돌려준다.",
+        "결과를 살펴본다.", "데이터를 나눈다.", "범위를 줄인다.", "모델이 오류를 만든다고 보기 어려움",
+        "모음과 자음을 구분함", "코드를 짜임새 있게 정리함", "기준을 잡아낸다는 표현",
+    ],
+)
+def test_domain_verbs_avoid_common_false_positives(line):
+    assert [h for h in style.find_style_hits(line, "academic") if h.rule == "domain-verb"] == []
+
+
+def test_domain_verbs_are_not_checked_in_general_documents():
+    assert [h for h in style.find_style_hits("결과를 센다. 실험을 돌렸다.", "general") if h.rule == "domain-verb"] == []
+
+
+def test_vague_metaphor_and_hedge_chain_are_review_items():
+    hits = style.find_style_hits("본 연구는 공정성 평가의 초석이 될 것임. 편향이 증폭되는 것으로 보이며 구조적 요인일 수 있음.", "general")
+    assert {(h.rule, h.level) for h in hits} == {("metaphor", "R"), ("hedge", "R")}
+    single = style.find_style_hits("편향이 증폭되는 것으로 보임. 이 방법으로 비용을 줄일 수 있음.", "general")
+    assert [h for h in single if h.rule == "hedge"] == []
+
+
+def test_domain_verbs_cover_gaejo_and_adnominal_forms():
+    lines = ["정답 수를 셈", "빈도를 센 결과", "실험을 돌림", "표본을 뽑음", "문서를 걸러냄", "후보를 고름", "오류를 잡아냄", "데이터를 쪼갬"]
+    for line in lines:
+        assert [h for h in style.find_style_hits(line, "academic") if h.rule == "domain-verb"], line
+
+
+def test_haera_in_gaejo_is_reported_only_for_declared_proposals():
+    text = "- 검색 시스템\n- 평가 프로그램\n- 정렬 알고리즘\n- 실험 시스템\n이 방법은 빠르다. 결과는 안정적이다."
+    register = style.dominant_register(text)
+    assert [h for h in style.find_style_hits(text, "academic", register) if h.rule == "register"] == []
+    assert [h for h in style.find_style_hits(text, "academic", "gaejo", strict=True) if h.rule == "register"]
+
+
+def test_metaphor_skips_literal_nouns_and_hedge_skips_such_as():
+    assert style.find_style_hits("초석 배관을 교체함. 나침반 센서를 씀.", "general") == []
+    assert [h.rule for h in style.find_style_hits("이 연구는 평가의 초석이 될 것임.", "general")] == ["metaphor"]
+    hits = style.find_style_hits("정렬하는 것 같은 연산은 결과를 바꿀 가능성이 있음.", "general")
+    assert [h for h in hits if h.rule == "hedge"] == []
+
+
+def test_doc_type_handles_crlf_spaces_and_long_frontmatter(tmp_path):
+    crlf = tmp_path / "a.md"
+    crlf.write_bytes("---\r\ntype: 연구 계획서\r\n---\r\n본문".encode("utf-8"))
+    assert style.doc_type(crlf) == "proposal"
+    long = tmp_path / "b.md"
+    long.write_text("---\nsummary: " + "가" * 6000 + "\ntype: paper\n---\n", encoding="utf-8")
+    assert style.doc_type(long) == "paper"

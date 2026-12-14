@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # good-writing-kit 설치 스크립트
-#   글쓰기 점검 훅과 용어 통일·설명 기준 스킬(writing-guard),
-#   국문 윤문(im-not-ai humanize-korean), 영문 윤문(humanizer)을 Claude Code 플러그인으로 설치한다.
+#   글쓰기 점검 훅과 채팅 기준·문서 작업·보고서 문체·용어 통일 스킬(writing-guard)과
+#   영문 윤문(humanizer)을 Claude Code 플러그인으로 설치한다.
+#   국문 윤문(im-not-ai humanize-korean)은 설치하지 않는다. 학술 글의 한자어와 개조식을 풀어 쓰는 쪽으로
+#   고칠 수 있어 보고서·논문 작업과 부딪힌다.
 #
 # 사용:
 #   curl -fsSL https://raw.githubusercontent.com/YouJaeBeom/good-writing-kit/main/install.sh | bash
@@ -83,7 +85,7 @@ PY
 # 3. 플러그인 설치. 같은 이름의 플러그인이 다른 마켓플레이스에서 이미 설치돼 있으면 건너뛴다
 # ~/.claude/skills에 직접 넣은 스킬은 목록에 "이름@skills-dir"로 보이지만 플러그인이 아니므로 뺀다
 installed_from() { claude plugin list 2>/dev/null | grep -oE "$1@[A-Za-z0-9._-]+" | grep -v "@skills-dir$" | head -n 1 || true; }
-for plugin in writing-guard humanize-korean humanizer; do
+for plugin in writing-guard humanizer; do
   current="$(installed_from "$plugin")"
   if [ "$current" = "$plugin@$MARKET" ]; then
     say "업데이트: $current"
@@ -103,7 +105,7 @@ if [ ! -e "$KNOWN" ]; then
   say "만듦: $KNOWN"
 fi
 
-if [ -f "$CLAUDE_HOME/CLAUDE.md" ] && grep -q "^# 글쓰기: AI 말투 제거" "$CLAUDE_HOME/CLAUDE.md"; then
+if [ -f "$CLAUDE_HOME/CLAUDE.md" ] && grep -q "^# 채팅 답변 기준" "$CLAUDE_HOME/CLAUDE.md"; then
   say "참고: ~/.claude/CLAUDE.md에 같은 글쓰기 규칙이 있어 플러그인의 규칙 주입은 건너뜁니다."
   say "      플러그인 규칙(업데이트가 반영되는 쪽)을 쓰려면 CLAUDE.md에서 그 절을 지우세요."
 fi

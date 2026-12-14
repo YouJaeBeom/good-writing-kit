@@ -34,16 +34,6 @@
             "statusMessage": "문서 문체·용어 점검 중..."
           }
         ]
-      },
-      {
-        "matcher": "Skill",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/writing_guard.py\" post-skill",
-            "timeout": 10
-          }
-        ]
       }
     ],
     "Stop": [

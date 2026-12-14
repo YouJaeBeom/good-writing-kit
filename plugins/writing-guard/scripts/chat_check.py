@@ -4,16 +4,20 @@
   - 풀지 않은 약어: 사용자가 이 대화에서 쓴 적 없고, 누구나 아는 약어도 아니고, 답변 안에서 풀어 쓰지도 않은 것
   - 앞 대화 참조: "위 2번", "아까 말한", "그거"처럼 앞 맥락을 기억해야 읽히는 말
   - 채팅 상투구: "좋은 질문입니다", "Great question" 같은 말
-결과는 다음 사용자 메시지 때 훅이 짧게 알린다.
+  - 긴 문장: 공백 포함 80자를 넘는 문장(채팅 기준 rules/chat-rules.md)
+  - 합니다체: 채팅은 해요체로 쓴다
+결과는 다음 사용자 메시지 때 훅이 짧게 알린다. 응답을 막지 않는다.
 
 쉼표, 대구, 당위 같은 문체 신호의 횟수는 세지 않는다. 횟수 지적은 문장을 기계적으로 끊게 만들어
-글을 오히려 나쁘게 했다. 문서 문체는 style_check.py가 보고서·논문 기준으로 따로 점검한다.
+글을 오히려 나쁘게 했다. 긴 문장도 넘은 문장만 몇 개 보여 준다. 문서 문체는 style_check.py가 따로 점검한다.
 """
 from __future__ import annotations
 
 import json
 import re
 from pathlib import Path
+
+from style_check import ending_type
 
 COMMON_ABBR = frozenset(
     "AI API PDF URL OK ID UI UX CSV JSON HTML CSS HTTP HTTPS SQL CPU GPU OS PC USB IT PR CLI IDE FAQ PPT "
@@ -38,6 +42,12 @@ CHAT_RESIDUE = re.compile(
 )
 
 SHOWN_MAX = 5
+LONG_CHAT_SENTENCE = 80  # 공백 포함 글자 수
+LONG_SHOWN_MAX = 3
+PREVIEW_CHARS = 20
+NOT_SENTENCE_LINE = re.compile(r"^\s*(?:\||#|>)")  # 표, 헤딩, 인용 블록
+LIST_MARKER = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+CHAT_SENTENCE_SPLIT = re.compile(r"(?<=[.?!])\s+")
 
 
 def strip_code(text: str) -> str:
@@ -52,7 +62,7 @@ def named_tokens(text: str) -> set[str]:
     return set(re.findall(r"[A-Z]{2,}[0-9]*", " ".join(spans)))
 
 
-QUOTED = re.compile(r'"[^"\n]{1,60}"|“[^”\n]{1,60}”|\'[^\'\n]{1,60}\'|‘[^’\n]{1,60}’|「[^」\n]{1,60}」')
+QUOTED = re.compile(r'"[^"\n]{1,200}"|“[^”\n]{1,200}”|\'[^\'\n]{1,60}\'|‘[^’\n]{1,200}’|「[^」\n]{1,200}」')
 
 
 def unquoted(pattern: re.Pattern, text: str) -> list[str]:
@@ -137,9 +147,34 @@ def _style_issues(reply: str) -> list[str]:
     return issues
 
 
+def _sentences(reply: str) -> list[str]:
+    """답변 글의 문장. 코드, 링크, 따옴표 인용, 표, 헤딩, 인용 블록은 뺀다."""
+    found: list[str] = []
+    for line in QUOTED.sub(" ", strip_code(reply)).splitlines():
+        if NOT_SENTENCE_LINE.match(line):
+            continue
+        line = LIST_MARKER.sub("", line).replace("**", "")
+        found += [part.strip() for part in CHAT_SENTENCE_SPLIT.split(line) if part.strip()]
+    return found
+
+
+def _sentence_issues(reply: str) -> list[str]:
+    sentences = _sentences(reply)
+    issues: list[str] = []
+    long = [s for s in sentences if len(s) > LONG_CHAT_SENTENCE]
+    if long:
+        shown = ", ".join(f"'{s[:PREVIEW_CHARS]}…'({len(s)}자)" for s in long[:LONG_SHOWN_MAX])
+        issues.append(f"{LONG_CHAT_SENTENCE}자를 넘는 문장 {len(long)}개: {shown} (내용 하나씩 나눈다)")
+    hapsho = [s for s in sentences if ending_type(s) == "hapsho"]
+    if hapsho:
+        shown = ", ".join(f"'…{s.rstrip(' .?!')[-8:]}'" for s in hapsho[:2])
+        issues.append(f"합니다체 문장 {len(hapsho)}개: {shown} (채팅은 해요체로 쓴다)")
+    return issues
+
+
 def find_issues(reply: str, user_texts: list[str], cwd: str = "") -> list[str]:
     """cwd(작업 폴더 경로)에 나오는 대문자 이름도 프로젝트 이름으로 보고 약어 점검에서 뺀다."""
     if not reply.strip():
         return []
     known = set(re.findall(r"[A-Z]{2,}[0-9]*", cwd))
-    return _abbr_issues(reply, user_texts, known) + _style_issues(reply)
+    return _abbr_issues(reply, user_texts, known) + _style_issues(reply) + _sentence_issues(reply)

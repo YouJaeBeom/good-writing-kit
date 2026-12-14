@@ -8,10 +8,13 @@
 level V는 위반(반드시 고침), R은 문맥 검토, E는 프로젝트가 정한 표기 규칙 위반으로 V처럼 다룬다.
 
 프로젝트 설정은 가장 가까운 상위 폴더의 .claude/writing-guard.json이다.
-  {"glossary": "docs/glossary.json", "exclude": ["drafts/**"], "humanize": true,
-   "profile": "academic", "style": true}
-  profile: 문체 점검 기준. "academic"(보고서·논문)이나 "general". 없으면 .tex .docx .hwpx는 academic, 나머지는 general.
+  {"glossary": "docs/glossary.json", "exclude": ["drafts/**"], "profile": "academic", "style": true}
+  profile: 문체 점검 기준. "academic"(보고서·논문)이나 "general". 없으면 .tex .docx .hwpx와 frontmatter에
+           type: paper·report·proposal이 있는 .md는 academic, 나머지는 general.
   style: false이면 보고서·논문 문체 점검(style_check.py)을 끈다.
+  documents: [{"path": "plan/", "type": "proposal"}]. 이 폴더의 문서는 frontmatter가 없어도(.hwpx .docx 포함)
+             지정한 종류(paper, report, proposal)로 점검하고, 세션을 시작할 때 보고서·논문 기준을 넣는다.
+             doc-start 스킬(scripts/doc_start.py)이 기록한다.
 설정 파일이 없어도 .claude/glossary.json이 있으면 그 용어집을 쓴다.
 """
 from __future__ import annotations
@@ -25,6 +28,7 @@ from pathlib import Path
 CONFIG_NAME = "writing-guard.json"
 DEFAULT_GLOSSARY = Path(".claude") / "glossary.json"
 CONTEXT_CHARS = 15
+DOCUMENT_TYPES = frozenset({"paper", "report", "proposal"})
 
 
 @dataclass(frozen=True)
@@ -49,16 +53,48 @@ class ProjectConfig:
     root: Path
     glossary: Path | None
     exclude: tuple[str, ...]
-    humanize: bool
     profile: str | None = None
     style: bool = True
+    documents: tuple[tuple[str, str], ...] = ()  # (프로젝트 기준 폴더, 문서 종류)
+
+    def _relative(self, path: Path) -> str | None:
+        try:
+            return path.resolve().relative_to(self.root.resolve()).as_posix()
+        except ValueError:
+            return None
 
     def excludes(self, path: Path) -> bool:
-        try:
-            rel = path.resolve().relative_to(self.root.resolve()).as_posix()
-        except ValueError:
-            return False
-        return any(fnmatch.fnmatch(rel, pattern) for pattern in self.exclude)
+        rel = self._relative(path)
+        return rel is not None and any(fnmatch.fnmatch(rel, pattern) for pattern in self.exclude)
+
+    def doc_type_for(self, path: Path) -> str | None:
+        """선언한 문서 폴더 안이면 그 문서 종류. 폴더가 겹치면 더 깊은 쪽을 따른다."""
+        rel = self._relative(path)
+        if rel is None:
+            return None
+        matches = [(len(folder), kind) for folder, kind in self.documents if folder in ("", ".") or rel == folder or rel.startswith(folder + "/")]
+        return max(matches)[1] if matches else None
+
+    def document_dirs(self) -> list[Path]:
+        return [self.root / folder for folder, _kind in self.documents]
+
+    def scan_excludes(self, path: Path) -> bool:
+        """스냅숏에서 뺄 문서. 문서 폴더를 선언했으면 그 밖의 문서도 뺀다."""
+        return self.excludes(path) or (bool(self.documents) and self.doc_type_for(path) is None)
+
+
+def parse_documents(raw) -> tuple[tuple[str, str], ...]:
+    """설정의 documents 목록을 (폴더, 종류)로 바꾼다. 형식이 틀리면 ValueError로 알린다."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ValueError("documents는 목록이어야 한다")
+    found = []
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str) or item.get("type") not in DOCUMENT_TYPES:
+            raise ValueError(f"documents 항목은 {{'path': 폴더, 'type': paper|report|proposal}} 형식이어야 한다: {item!r}")
+        found.append((item["path"].strip().strip("/"), item["type"]))
+    return tuple(found)
 
 
 def entries(data: dict) -> list[dict]:
@@ -115,10 +151,10 @@ def find_project(start: Path, home: Path | None = None) -> ProjectConfig | None:
                 root=folder,
                 glossary=glossary_path,
                 exclude=tuple(config.get("exclude", ())),
-                humanize=bool(config.get("humanize", True)),
                 profile=config.get("profile") if isinstance(config.get("profile"), str) else None,
                 style=bool(config.get("style", True)),
+                documents=parse_documents(config.get("documents")),
             )
         if default.exists():
-            return ProjectConfig(root=folder, glossary=default, exclude=(), humanize=True)
+            return ProjectConfig(root=folder, glossary=default, exclude=())
     return None

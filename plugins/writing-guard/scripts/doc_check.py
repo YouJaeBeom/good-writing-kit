@@ -1,6 +1,6 @@
 """바뀐 글 한 묶음을 점검하고 결과를 훅이 알릴 문구로 만든다. writing_guard.py가 쓴다.
 
-분량(새로 쓴 국문 글자 수, 영문 단어 수), 보고서·논문 문체(style_check.py), 프로젝트 용어집을 본다.
+보고서·논문 문체(style_check.py)와 프로젝트 용어집을 본다.
 바꾸기 전에도 있던 표현은 결과에서 뺀다.
 """
 from __future__ import annotations
@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import style_check as style
-from prose import measure
 from term_rules import find_hits, load_rules
 
 SHOWN_MAX = 8
@@ -18,10 +17,8 @@ SHOWN_MAX = 8
 
 @dataclass(frozen=True)
 class DocCheck:
-    """새로 쓴 글 한 묶음의 점검 결과."""
+    """새로 쓴 글 한 묶음의 점검 결과. academic: 보고서·논문 기준으로 문체를 점검한 글인지."""
 
-    ko: int
-    en: int
     academic: bool
     term_hits: tuple
     style_hits: tuple
@@ -33,7 +30,6 @@ def safe_rules(glossary: Path, warnings: list[str]) -> list:
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         warnings.append(f"[writing-guard] 용어집 {glossary}을 읽지 못해 용어 점검을 건너뛴다: {exc}")
         return []
-
 
 
 def is_violation(level: str) -> bool:
@@ -82,15 +78,17 @@ def term_key(hit) -> tuple:
     return (hit.entry_id, hit.word)
 
 
-def check_blocks(written: Written, project, warnings: list[str], counted: bool) -> DocCheck:
-    """바뀐 줄의 분량, 문체, 용어를 점검한다."""
-    profile = style.profile_for(written.path, project.profile if project else None)
-    use_count = counted and (project is None or project.humanize)
-    ko, en = measure(written.blocks) if use_count else (0, 0)
+def check_blocks(written: Written, project, warnings: list[str]) -> DocCheck:
+    """바뀐 줄의 문체와 용어를 점검한다."""
+    declared = project.doc_type_for(written.path) if project else None
+    profile = style.profile_for(written.path, project.profile if project else None, declared)
+    style_on = project is None or project.style
     style_hits: tuple = ()
-    if project is None or project.style:
-        register = style.dominant_register(written.text) if profile == "academic" else None
-        find = lambda text: style.find_style_hits(text, profile, register)  # noqa: E731
+    if style_on:
+        expected = style.expected_register(written.path, declared) if profile == "academic" else None
+        register = (expected or style.dominant_register(written.text)) if profile == "academic" else None
+        strict = expected is not None
+        find = lambda text: style.find_style_hits(text, profile, register, strict)  # noqa: E731
         changed = find("\n".join(block.lines for block in written.blocks))
         style_hits = fresh(changed, style_key, find(written.old), find(written.new))
     term_hits: tuple = ()
@@ -99,7 +97,7 @@ def check_blocks(written: Written, project, warnings: list[str], counted: bool) 
         changed = [hit for block in written.term_blocks for hit in find_hits(block.lines, rules)]
         before, after = find_hits(written.term_old, rules), find_hits(written.term_new, rules)
         term_hits = fresh(changed, term_key, before, after)
-    return DocCheck(ko, en, profile == "academic" and bool(ko or en), term_hits, style_hits)
+    return DocCheck(style_on and profile == "academic" and bool(written.blocks), term_hits, style_hits)
 
 
 def term_lines(hits, path: Path, glossary: Path) -> list[str]:

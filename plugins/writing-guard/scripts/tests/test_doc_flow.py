@@ -67,30 +67,29 @@ def test_hwpx_changed_by_script_is_checked_at_stop(tmp_path, capsys):
     assert blocked["decision"] == "block"
     reason = blocked["reason"]
     assert "문체 위반" in reason and "재야" in reason and "1장.hwpx" in reason
-    assert "academic-style" in reason
+    assert base.DOC_RULES_HEAD in reason  # 스크립트로 고친 보고서·논문: 막을 때 문서 기준을 붙인다
 
-    run(capsys, guard.on_post_skill, {"session_id": "s1", "tool_input": {"skill": "writing-guard:academic-style"}})
     office.replace_text(doc, re.compile("재야"), "측정해야", apply=True, backup=True)
     touch_later(doc)
     assert stop(capsys, root) is None
 
 
-def test_stop_does_not_double_count_on_repeated_blocks(tmp_path, capsys):
+def test_long_new_text_without_violation_passes_and_queues_doc_rules(tmp_path, capsys):
     root = project(tmp_path)
     doc = make_hwpx(root / "a.hwpx", section("짧은 문단"))
     prompt(capsys, root)
     make_hwpx(doc, section("짧은 문단", LONG_GAEJO))
     touch_later(doc)
-    first = stop(capsys, root)["reason"]
-    second = stop(capsys, root)["reason"]
-    count = re.compile(r"국문 (\d+)자")
-    assert count.search(first).group(1) == count.search(second).group(1)
+    assert stop(capsys, root) is None
+    context = prompt(capsys, root, "다음")["hookSpecificOutput"]["additionalContext"]
+    assert base.DOC_RULES_HEAD in context
+    assert prompt(capsys, root, "또") is None
 
 
-def test_new_docx_created_this_turn_counts_whole_text(tmp_path, capsys):
+def test_new_docx_created_this_turn_checks_whole_text(tmp_path, capsys):
     root = project(tmp_path)
     prompt(capsys, root)
-    paragraph = f"<w:p><w:r><w:t>{LONG_GAEJO}</w:t></w:r></w:p>"
+    paragraph = f"<w:p><w:r><w:t>{LONG_GAEJO} 단계마다 편향을 재야 함</w:t></w:r></w:p>"
     document = (
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
         f"{paragraph}</w:body></w:document>"
@@ -119,7 +118,7 @@ def test_review_hits_without_violation_go_to_next_prompt(tmp_path, capsys):
     touch_later(doc)
     assert stop(capsys, root) is None
     context = prompt(capsys, root, "다음")["hookSpecificOutput"]["additionalContext"]
-    assert guard.DOC_FEEDBACK_HEAD in context and "획기적" in context
+    assert guard.DOC_FEEDBACK_HEAD in context and "획기적" in context and base.DOC_RULES_HEAD in context
 
 
 def test_markdown_with_academic_profile_blocks_until_violation_is_fixed(tmp_path, capsys):
@@ -140,11 +139,12 @@ def test_general_markdown_is_not_held_to_academic_register(tmp_path, capsys):
     assert stop(capsys, root) is None
 
 
-def test_tex_paragraph_routes_to_academic_style_skill(tmp_path, capsys):
+def test_tex_paragraph_gets_doc_rules_without_skill_instruction(tmp_path, capsys):
     root = project(tmp_path)
     out = run(capsys, guard.on_post_edit, edit(root / "intro.tex", "", LONG_GAEJO))
     context = out["hookSpecificOutput"]["additionalContext"]
-    assert "academic-style" in context and "humanize-scan" in context
+    assert base.DOC_RULES_HEAD in context and "humanize-scan" not in context and "문체 점검 필요" not in context
+    assert stop(capsys, root) is None
 
 
 def test_project_can_turn_style_check_off(tmp_path, capsys):
@@ -189,10 +189,11 @@ def test_no_reblock_after_a_clean_stop_in_the_same_turn(tmp_path, capsys):
     root = project(tmp_path)
     doc = make_hwpx(root / "a.hwpx", section("짧은 문단"))
     prompt(capsys, root)
-    make_hwpx(doc, section("짧은 문단", LONG_GAEJO))
+    make_hwpx(doc, section("짧은 문단", "단계마다 편향을 재야 함"))
     touch_later(doc)
     assert stop(capsys, root)["decision"] == "block"
-    run(capsys, guard.on_post_skill, {"session_id": "s1", "tool_input": {"skill": "academic-style"}})
+    office.replace_text(doc, re.compile("재야"), "측정해야", apply=True, backup=False)
+    touch_later(doc)
     assert stop(capsys, root) is None
     assert stop(capsys, root) is None  # 다른 훅이 막아 Stop이 다시 돌아도 같은 글을 다시 세지 않는다
 
@@ -203,19 +204,7 @@ def test_no_reblock_for_edited_markdown_after_clean_stop(tmp_path, capsys):
     doc.write_text("", encoding="utf-8")
     prompt(capsys, root)
     run(capsys, guard.on_post_edit, edit(doc, "", base.KO_PARAGRAPH))
-    run(capsys, guard.on_post_skill, {"session_id": "s1", "tool_input": {"skill": "humanize-scan"}})
     assert stop(capsys, root) is None
-    assert stop(capsys, root) is None
-
-
-def test_skill_run_before_first_stop_counts_for_script_edited_docs(tmp_path, capsys):
-    root = project(tmp_path)
-    doc = make_hwpx(root / "a.hwpx", section("짧은 문단"))
-    prompt(capsys, root)
-    make_hwpx(doc, section("짧은 문단", LONG_GAEJO))
-    old = time.time() - 30
-    os.utime(doc, (old, old))
-    run(capsys, guard.on_post_skill, {"session_id": "s1", "tool_input": {"skill": "academic-style"}})
     assert stop(capsys, root) is None
 
 
@@ -226,7 +215,7 @@ def test_broken_office_file_does_not_stop_other_checks(tmp_path, capsys):
     doc.write_text("시작 문단.", encoding="utf-8")
     prompt(capsys, root)
     assert doc_scan.load_meta(guard.STATE_DIR / "s1.snap", doc) is not None
-    doc.write_text("시작 문단.\n" + base.KO_PARAGRAPH, encoding="utf-8")
+    doc.write_text("시작 문단.\n" + base.VIOLATION, encoding="utf-8")
     touch_later(doc)
     blocked = stop(capsys, root)
     assert blocked["decision"] == "block" and "z.md" in blocked["reason"]
