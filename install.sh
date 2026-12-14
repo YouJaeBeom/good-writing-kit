@@ -83,8 +83,9 @@ if changed:
 PY
 
 # 3. 플러그인 설치. 같은 이름의 플러그인이 다른 마켓플레이스에서 이미 설치돼 있으면 건너뛴다
-# ~/.claude/skills에 직접 넣은 스킬은 목록에 "이름@skills-dir"로 보이지만 플러그인이 아니므로 뺀다
-installed_from() { claude plugin list 2>/dev/null | grep -oE "$1@[A-Za-z0-9._-]+" | grep -v "@skills-dir$" | head -n 1 || true; }
+# ~/.claude/skills에 직접 넣은 스킬("이름@skills-dir")과 claude.ai 계정에서 내려온 사본("이름@synced")은
+# 이 컴퓨터에 설치한 플러그인이 아니므로 뺀다
+installed_from() { claude plugin list 2>/dev/null | grep -oE "$1@[A-Za-z0-9._-]+" | grep -vE "@(skills-dir|synced)$" | head -n 1 || true; }
 for plugin in writing-guard humanizer; do
   current="$(installed_from "$plugin")"
   if [ "$current" = "$plugin@$MARKET" ]; then
