@@ -252,3 +252,20 @@ def test_doc_type_handles_crlf_spaces_and_long_frontmatter(tmp_path):
     long = tmp_path / "b.md"
     long.write_text("---\nsummary: " + "가" * 6000 + "\ntype: paper\n---\n", encoding="utf-8")
     assert style.doc_type(long) == "paper"
+
+
+def test_anida_is_haera_not_hapsho():
+    # '아니다'는 글자가 '니다'로 끝나지만 해라체다. 합쇼체는 '니다' 앞 글자에 받침 ㅂ이 있다(합니다, 했습니다)
+    for sentence in ("이 결과는 공개 자료로 확인한 것은 아니다.", "원인은 표본 수가 아니다.", "이 값은 평균이 아니다"):
+        assert style.ending_type(sentence) == "haera"
+    for sentence in ("이 단계에서 편향이 커집니다.", "결과를 확인했습니다.", "이 값은 평균이 아닙니다.", "이 방법이 맞습니까?"):
+        assert style.ending_type(sentence) == "hapsho"
+    assert style.ending_type("표본이 적으니까") is None
+
+
+def test_anida_in_haera_document_is_not_flagged():
+    text = "본 연구는 정확도를 측정하였다. 이 결과는 공개 자료로 확인한 것은 아니다. 차이는 크지 않았다."
+    assert not [h for h in style.find_style_hits(text, "academic", register="haera") if h.rule == "register"]
+    mixed = style.find_style_hits("이 값은 평균이 아닙니다.", "academic", register="haera")
+    assert [h for h in mixed if h.rule == "register" and h.level == "V"]
+

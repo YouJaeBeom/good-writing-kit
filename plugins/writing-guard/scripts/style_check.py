@@ -205,6 +205,7 @@ SENTENCE_SPLIT = re.compile(r"(?<=[.?!])\s+")
 TRAILING = " .?!\"'”’」』)]"
 HANGUL = re.compile(r"[가-힣]")
 MIEUM = 16  # 받침 ㅁ의 종성 번호
+BIEUP = 17  # 받침 ㅂ의 종성 번호
 NOUN_YO = frozenset("개수주소요교")  # 개요, 수요, 주요, 소요, 요요, 교요 같은 명사의 '요' 앞 글자
 
 REGISTER_NAMES = {"haera": "해라체 '~다'", "gaejo": "개조식 '~함, ~임'", "hapsho": "합쇼체 '~습니다'", "haeyo": "해요체 '~요'"}
@@ -255,6 +256,11 @@ def _has_final(char: str) -> bool:
     return HANGUL.match(char) is not None and (ord(char) - 0xAC00) % 28 != 0
 
 
+def _final(char: str) -> int | None:
+    """한글 한 글자의 종성 번호(받침이 없으면 0). 한글이 아니면 None."""
+    return (ord(char) - 0xAC00) % 28 if len(char) == 1 and HANGUL.match(char) else None
+
+
 def _is_haeyo(tail: str) -> bool:
     """'~요'로 끝나도 필요, 중요, 개요, 주요 같은 명사는 해요체가 아니다.
 
@@ -272,8 +278,8 @@ def ending_type(sentence: str) -> str | None:
         return None
     if tail.endswith("요") and _is_haeyo(tail):
         return "haeyo"
-    if tail.endswith(("니다", "니까")):
-        return "hapsho"
+    if tail.endswith(("니다", "니까")) and _final(tail[-3:-2]) == BIEUP:
+        return "hapsho"  # 합니다, 했습니다, 입니까. '아니다'처럼 앞 글자에 받침 ㅂ이 없으면 합쇼체가 아니다
     if tail.endswith("다"):
         return "haera"
     if (ord(tail[-1]) - 0xAC00) % 28 == MIEUM:

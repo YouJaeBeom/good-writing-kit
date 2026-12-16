@@ -1,6 +1,6 @@
 {
   "name": "writing-guard",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "채팅 답변 기준(chat-style)과 보고서·논문 기준(academic-style)을 나눠 적용하는 훅. 문서 문체·용어 위반은 막고(한글 .hwpx·워드 .docx 포함) 채팅 답변은 다음 턴에 알린다. 문서 작업 시작(doc-start)·용어 통일(term-unify) 스킬 포함",
   "author": {
     "name": "YouJaeBeom",
