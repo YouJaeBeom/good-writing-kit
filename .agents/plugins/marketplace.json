@@ -1,0 +1,20 @@
+{
+  "name": "good-writing-kit-codex",
+  "interface": {
+    "displayName": "Good Writing Kit"
+  },
+  "plugins": [
+    {
+      "name": "writing-guard",
+      "source": {
+        "source": "local",
+        "path": "./plugins/writing-guard"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

@@ -4,10 +4,12 @@
 """
 from __future__ import annotations
 
+import io
 import json
 import pytest  # noqa: F401
 import os
 import re
+import shlex
 import shutil
 import sys
 import time
@@ -72,6 +74,49 @@ def test_hwpx_changed_by_script_is_checked_at_stop(tmp_path, capsys):
     office.replace_text(doc, re.compile("재야"), "측정해야", apply=True, backup=True)
     touch_later(doc)
     assert stop(capsys, root) is None
+
+
+def test_codex_hooks_check_office_edits_and_bound_continuations(tmp_path, capsys, monkeypatch):
+    root = project(tmp_path, {"documents": [{"path": ".", "type": "proposal"}]})
+    plugin_root = Path(guard.__file__).resolve().parents[1]
+    manifest = json.loads((plugin_root / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))
+    hooks = json.loads((plugin_root / manifest["hooks"]).read_text(encoding="utf-8"))["hooks"]
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    monkeypatch.setenv("PLUGIN_ROOT", str(plugin_root))
+    monkeypatch.setenv("PLUGIN_DATA", str(tmp_path / "plugin-data"))
+    monkeypatch.setattr(guard, "CODEX_MODE", False)
+    monkeypatch.setattr(guard, "USER_CLAUDE_MD", tmp_path / "CLAUDE.md")
+
+    def hook(event, **fields):
+        command = hooks[event][0]["hooks"][0]["command"]
+        payload = {"session_id": "codex-session", "cwd": str(root), "hook_event_name": event, **fields}
+        argv = shlex.split(os.path.expandvars(command))
+        assert Path(argv[1]) == Path(guard.__file__)
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+        assert guard.main(argv[1:]) == 0
+        result = capsys.readouterr()
+        assert not result.err
+        return json.loads(result.out) if result.out else {}
+
+    start = hook("SessionStart", source="startup")["hookSpecificOutput"]["additionalContext"]
+    assert base.DOC_RULES_HEAD in start
+    doc = make_hwpx(root / "원고.hwpx", section("기존 문단은 그대로 둠"))
+    hook("UserPromptSubmit", prompt="RAG 원고 다듬어줘")
+    make_hwpx(doc, section("기존 문단은 그대로 둠", "단계마다 편향을 재야 함"))
+    touch_later(doc)
+
+    for _ in range(2):
+        blocked = hook("Stop", last_assistant_message="좋은 질문이에요. RAG를 확인했어요.")
+        assert blocked["decision"] == "block"
+        assert "원고.hwpx" in blocked["reason"]
+        hook("UserPromptSubmit", prompt=blocked["reason"])
+    assert "systemMessage" in hook("Stop", last_assistant_message="좋은 질문이에요. RAG를 확인했어요.")
+
+    next_prompt = hook("UserPromptSubmit", prompt="계속해줘")
+    feedback = next_prompt["hookSpecificOutput"]["additionalContext"]
+    assert "좋은 질문" in feedback
+    assert "풀어 쓰지 않은 약어" not in feedback
+    assert (tmp_path / "plugin-data/writing-guard/codex-session.snap").is_dir()
 
 
 def test_long_new_text_without_violation_passes_and_queues_doc_rules(tmp_path, capsys):

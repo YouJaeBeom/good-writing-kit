@@ -53,7 +53,7 @@ from doc_check import (  # noqa: E402
     term_lines,
 )
 import office  # noqa: E402
-from chat_check import find_issues, read_transcript  # noqa: E402
+from chat_check import ABBR, find_issues, read_transcript  # noqa: E402
 from prose import added_blocks, extract, is_prose_path, read_prose  # noqa: E402
 from term_rules import collapse, find_project  # noqa: E402
 
@@ -66,6 +66,7 @@ STATE_DIR = CLAUDE_HOME / "state" / "writing-guard"
 OFF_SWITCH = CLAUDE_HOME / "writing-guard.off"
 CHAT_OFF = CLAUDE_HOME / "writing-guard-chat.off"
 KNOWN_TERMS = CLAUDE_HOME / "writing-guard-known-terms.txt"
+CODEX_MODE = False
 
 MAX_BLOCKS = 2
 TIME_LIMIT_SECONDS = 15  # hooks.json의 훅 timeout(20초)보다 먼저 스스로 멈춘다
@@ -115,6 +116,7 @@ class State:
     term_open: tuple[tuple[str, str], ...] = ()
     style_open: tuple[tuple[str, str, str], ...] = ()
     glossaries: tuple[str, ...] = ()
+    continuation: str = ""
 
 
 TUPLE_FIELDS = ("edited_files", "glossaries")
@@ -320,11 +322,21 @@ def take_snapshots(payload: dict, lines: list[str]) -> None:
 
 def on_prompt(payload: dict) -> None:
     prune_stale()
-    skip = skip_requested(str(payload.get("prompt", "")))
+    prompt = str(payload.get("prompt", ""))
+    skip = skip_requested(prompt)
     with locked_state(payload) as (path, state):
-        if state is not None or skip:
+        # Codex can feed a Stop reason back as a prompt. Keep the baseline and retry count.
+        if CODEX_MODE and state and state.continuation and prompt == state.continuation:
+            return
+        if CODEX_MODE and state is not None:
+            save_state(path, State(skip_turn=skip))
+        elif state is not None or skip:
             save_state(path, replace(state or State(), skip_turn=skip, blocks=0, edited_files=()))
         chat = load_chat(chat_path(path))
+        if CODEX_MODE:
+            user_terms = set(chat.get("user_terms", []))
+            user_terms.update(match.group(1) for match in ABBR.finditer(prompt))
+            chat["user_terms"] = sorted(user_terms)
         turns = int(chat.get("turns", 0)) + 1
         feedback = [str(item) for item in chat.get("feedback", [])]
         doc_feedback = [str(item) for item in chat.get("doc_feedback", [])]
@@ -518,12 +530,15 @@ def record_chat_feedback(payload: dict, chat_file: Path) -> None:
         return
     transcript = payload.get("transcript_path")
     reply, user_texts = "", []
-    if transcript and Path(transcript).exists():
+    chat = load_chat(chat_file)
+    if CODEX_MODE:
+        user_texts = chat.get("user_terms", [])
+    elif transcript and Path(transcript).exists():
         reply, user_texts = read_transcript(Path(transcript))
     if not reply and isinstance(payload.get("last_assistant_message"), str):
         reply = payload["last_assistant_message"]
     issues = find_issues(reply, [*user_texts, known_terms()], cwd=str(payload.get("cwd") or ""))
-    save_chat(chat_file, {**load_chat(chat_file), "feedback": issues})
+    save_chat(chat_file, {**chat, "feedback": issues})
 
 
 def open_files(open_terms, open_style) -> str:
@@ -592,10 +607,13 @@ def on_stop(payload: dict) -> None:
             drop_state(path)
             emit({"systemMessage": give_up_message(open_terms, open_style)})
             return
-        save_state(path, replace(state, blocks=state.blocks + 1, term_open=open_terms, style_open=open_style))
         rules = doc_rules_once(chat_file) if needs_rules else []
-    reason = block_reasons(state, open_terms, open_style, scan.review)
-    emit({"decision": "block", "reason": "\n\n".join([reason, *rules])})
+        reason = "\n\n".join([block_reasons(state, open_terms, open_style, scan.review), *rules])
+        save_state(path, replace(
+            state, blocks=state.blocks + 1, term_open=open_terms, style_open=open_style,
+            continuation=reason if CODEX_MODE else "",
+        ))
+    emit({"decision": "block", "reason": reason})
 
 
 HANDLERS = {
@@ -607,6 +625,16 @@ HANDLERS = {
 
 
 def main(argv: list[str]) -> int:
+    global CODEX_MODE, STATE_DIR, OFF_SWITCH, CHAT_OFF, KNOWN_TERMS, USER_CLAUDE_MD
+    if argv[2:] == ["--codex"]:
+        CODEX_MODE = True
+        codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        plugin_data = os.environ.get("PLUGIN_DATA")
+        STATE_DIR = (Path(plugin_data) if plugin_data else codex_home / "state") / "writing-guard"
+        OFF_SWITCH = codex_home / "writing-guard.off"
+        CHAT_OFF = codex_home / "writing-guard-chat.off"
+        KNOWN_TERMS = codex_home / "writing-guard-known-terms.txt"
+        USER_CLAUDE_MD = codex_home / "AGENTS.md"
     if OFF_SWITCH.exists():
         return 0
     command = argv[1] if len(argv) > 1 else ""

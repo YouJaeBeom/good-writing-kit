@@ -1,8 +1,8 @@
 # good-writing-kit
 
-Claude Code의 채팅 답변과 보고서·논문에서 AI 말투를 걷어내고, 프로젝트 용어를 통일하는 플러그인 묶음입니다. 채팅 답변과 문서에 서로 다른 기준을 적용합니다. 한글(.hwpx)과 워드(.docx) 문서도 점검합니다. 아래 명령 한 줄로 설치합니다.
+한국어 채팅 답변과 보고서·논문에 각각의 문체 기준을 적용하고 프로젝트 용어를 통일합니다. Claude Code와 로컬 Codex에서는 한글(.hwpx)과 워드(.docx) 문서도 자동으로 점검합니다. ChatGPT와 claude.ai에서는 스킬로 글쓰기 기준을 적용할 수 있습니다.
 
-## Install
+## Claude Code 설치
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/YouJaeBeom/good-writing-kit/main/install.sh | bash
@@ -19,6 +19,30 @@ You can also install from inside Claude Code:
 `humanize-korean` (im-not-ai) is no longer part of this kit. It rewrites Korean toward column and essay style and undoes the formal vocabulary and bulleted endings that reports and papers need. If an earlier version installed it, remove it with `claude plugin uninstall humanize-korean@good-writing-kit`.
 
 Requirements: Claude Code (installed and logged in), git, and Python 3.8 or later. The plugins load in the next Claude Code session.
+
+## Codex 설치
+
+Codex가 실행되는 컴퓨터나 SSH 서버에서 한 줄로 설치합니다. 현재 Codex CLI, Git, Python 3.8 이상이 필요합니다(macOS, Linux 또는 WSL).
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/YouJaeBeom/good-writing-kit/main/install-codex.sh | bash
+```
+
+같은 명령을 다시 실행하면 GitHub 마켓플레이스를 갱신하고 최신 Writing Guard를 설치합니다. 로컬 저장소에서 설치하려면 저장소 루트에서 `codex plugin marketplace add "$PWD"`와 `codex plugin add writing-guard@good-writing-kit-codex`를 차례로 실행합니다.
+
+새 Codex 세션을 열고 CLI의 `/hooks` 또는 데스크톱 **Settings → Hooks**에서 Writing Guard 훅을 검토하고 신뢰로 표시하면 자동 점검이 활성화됩니다. [Codex 플러그인 설치](https://developers.openai.com/plugins/build/plugins) · [훅 검토](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)
+
+Codex는 세션 시작 시 채팅 기준을 불러오고, 턴이 끝날 때 그 턴에 새로 썼거나 수정한 문서의 문체와 용어를 검사합니다. 채팅 답변 점검 결과는 다음 턴에 전달합니다. 프로젝트 문서 폴더와 용어집 설정은 Claude Code와 같은 `.claude/writing-guard.json`을 읽으므로 각 환경에 따로 등록할 필요가 없습니다. Codex의 임시 스냅숏과 점검 기록은 Codex 플러그인 데이터 폴더에 저장됩니다.
+
+## ChatGPT 앱에서 사용
+
+1. [good-writing-kit.zip](chatgpt/good-writing-kit.zip)을 내려받습니다.
+2. [ChatGPT 웹의 Plugins](https://chatgpt.com/plugins)에서 **Add ZIP file**을 선택하고 업로드합니다. 업로드 메뉴는 계정이나 워크스페이스 권한에 따라 달라집니다. [ChatGPT ZIP 업로드 안내](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)
+3. 새 채팅에서 **Good Writing Kit**를 선택하거나 “논문 문체로 다듬어줘”처럼 요청합니다. 이 패키지의 채팅·학술 문체 스킬은 답변을 내보내기 전에 기준을 직접 점검합니다.
+
+평소 대화에도 채팅 기준을 적용하려면 [맞춤 지침](chatgpt/custom-instructions.txt)을 **설정 → 개인화 → 맞춤 지침**에 붙여 넣습니다. ZIP 업로드 메뉴가 없으면 [프로젝트 지침](chatgpt/project-instructions.md)을 ChatGPT 프로젝트 설정의 지침에 붙여 넣어 채팅과 문서 기준을 함께 쓸 수 있습니다.
+
+공통 규칙을 수정한 뒤 `python3 build-openai.py`를 실행하면 ChatGPT ZIP과 두 지침 파일을 다시 만듭니다. 공개 배포용 스킬 패키지는 ChatGPT와 Codex가 공유하는 디렉터리에 한 번 제출하며, 스킬 전용 패키지는 제출 자격이 있는 계정에서 제출할 수 있습니다. [공개 제출 안내](https://developers.openai.com/plugins/deploy/submission)
 
 ## What gets installed
 

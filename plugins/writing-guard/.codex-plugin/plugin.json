@@ -1,0 +1,18 @@
+{
+  "name": "writing-guard",
+  "version": "2.0.1",
+  "description": "한국어 채팅과 연구 문서를 각각의 기준으로 다듬고, 수정한 문서의 문체와 용어를 자동으로 점검합니다.",
+  "author": {
+    "name": "YouJaeBeom",
+    "url": "https://github.com/YouJaeBeom"
+  },
+  "homepage": "https://github.com/YouJaeBeom/good-writing-kit",
+  "repository": "https://github.com/YouJaeBeom/good-writing-kit",
+  "license": "MIT",
+  "skills": "./skills/",
+  "hooks": "./hooks/codex.json",
+  "interface": {
+    "displayName": "Writing Guard",
+    "shortDescription": "한국어 채팅·논문·보고서의 문체와 용어 점검"
+  }
+}
