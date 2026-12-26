@@ -19,8 +19,8 @@
     {
       "name": "humanizer",
       "source": {
-        "source": "github",
-        "repo": "blader/humanizer"
+        "source": "url",
+        "url": "https://github.com/blader/humanizer.git"
       },
       "description": "Humanizer: 영문 AI 말투 윤문 (blader, MIT)"
     }

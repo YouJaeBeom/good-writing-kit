@@ -86,7 +86,8 @@ PY
 # ~/.claude/skills에 직접 넣은 스킬("이름@skills-dir")과 claude.ai 계정에서 내려온 사본("이름@synced")은
 # 이 컴퓨터에 설치한 플러그인이 아니므로 뺀다
 installed_from() { claude plugin list 2>/dev/null | grep -oE "$1@[A-Za-z0-9._-]+" | grep -vE "@(skills-dir|synced)$" | head -n 1 || true; }
-for plugin in writing-guard humanizer; do
+install_plugin() {
+  local plugin="$1" current
   current="$(installed_from "$plugin")"
   if [ "$current" = "$plugin@$MARKET" ]; then
     say "업데이트: $current"
@@ -97,7 +98,11 @@ for plugin in writing-guard humanizer; do
     say "설치: $plugin@$MARKET"
     claude plugin install "$plugin@$MARKET"
   fi
-done
+}
+
+install_plugin writing-guard
+install_plugin humanizer ||
+  say "경고: 영문 윤문용 humanizer 설치 또는 갱신 실패. writing-guard는 설치돼 있습니다." >&2
 
 # 4. 약어 점검에서 뺄 이름 목록. 프로젝트·학회 이름을 공백으로 나열한다 (서버마다 따로 관리)
 KNOWN="$CLAUDE_HOME/writing-guard-known-terms.txt"
