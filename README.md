@@ -2,6 +2,15 @@
 
 한국어 채팅 답변과 보고서·논문에 각각의 문체 기준을 적용하고 프로젝트 용어를 통일합니다. Claude Code와 로컬 Codex에서는 한글(.hwpx)과 워드(.docx) 문서도 자동으로 점검합니다. ChatGPT와 claude.ai에서는 스킬로 글쓰기 기준을 적용할 수 있습니다.
 
+## 2.1 문체 선택과 윤문
+
+- **보고서 개조식**은 상위 항목에 적용 조건과 결과를 요약하고 하위에 근거를 씁니다. **서술식**은 현황에서 수치를, 검토 의견에서 제안을 먼저 씁니다. 초안과 참조 양식이 없으면 같은 예문의 끝맺음을 비교해 선택합니다.
+- **논문**은 국문을 윤문한 뒤 영문으로 옮깁니다. LaTeX 본문은 영문 문단 뒤에 %와 국문 원문을 같은 줄에 둡니다. 문단 사이는 빈 줄과 %% 한 줄, 빈 줄로 구분합니다. 출처 미확인 문장은 국문으로 남깁니다.
+- **채팅**은 대화가 길어져도 지금 설명하는 동작과 확인 결과를 구체적으로 씁니다. 두 항목도 같은 기준으로 비교하면 표를 씁니다.
+- 기존 앱 사용자는 앱별 지침과 스킬 파일을 함께 갱신하세요. 원본은 [문서 규칙](plugins/writing-guard/rules/doc-rules.md)과 [채팅 규칙](plugins/writing-guard/rules/chat-rules.md)에 있습니다.
+
+앱 계정용 요약 원본은 [account.txt](plugins/writing-guard/rules/account.txt)입니다. 두 앱의 전체 기준은 스킬 묶음에도 포함됩니다.
+
 ## Claude Code 설치
 
 ```bash
@@ -40,7 +49,7 @@ Codex는 세션 시작 시 채팅 기준을 불러오고, 턴이 끝날 때 그 
 2. [ChatGPT 웹의 Plugins](https://chatgpt.com/plugins)에서 **Add ZIP file**을 선택하고 업로드합니다. 업로드 메뉴는 계정이나 워크스페이스 권한에 따라 달라집니다. [ChatGPT ZIP 업로드 안내](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)
 3. 새 채팅에서 **Good Writing Kit**를 선택하거나 “논문 문체로 다듬어줘”처럼 요청합니다. 이 패키지의 채팅·학술 문체 스킬은 답변을 내보내기 전에 기준을 직접 점검합니다.
 
-평소 대화에도 채팅 기준을 적용하려면 [맞춤 지침](chatgpt/custom-instructions.txt)을 **설정 → 개인화 → 맞춤 지침**에 붙여 넣습니다. ZIP 업로드 메뉴가 없으면 [프로젝트 지침](chatgpt/project-instructions.md)을 ChatGPT 프로젝트 설정의 지침에 붙여 넣어 채팅과 문서 기준을 함께 쓸 수 있습니다.
+네 문체의 계정용 요약을 적용하려면 [맞춤 지침](chatgpt/custom-instructions.txt)을 **설정 → 개인화 → 맞춤 지침**에 붙여 넣습니다. ZIP 업로드 메뉴가 없으면 [프로젝트 지침](chatgpt/project-instructions.md)을 ChatGPT 프로젝트 설정의 지침에 붙여 넣어 채팅과 문서 기준을 함께 쓸 수 있습니다.
 
 공통 규칙을 수정한 뒤 `python3 build-openai.py`를 실행하면 ChatGPT ZIP과 두 지침 파일을 다시 만듭니다. 공개 배포용 스킬 패키지는 ChatGPT와 Codex가 공유하는 디렉터리에 한 번 제출하며, 스킬 전용 패키지는 제출 자격이 있는 계정에서 제출할 수 있습니다. [공개 제출 안내](https://developers.openai.com/plugins/deploy/submission)
 

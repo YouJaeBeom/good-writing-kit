@@ -16,7 +16,7 @@ OUTPUT = ROOT / "chatgpt"
 MANIFEST = {
     "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
     "name": "good-writing-kit",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "한국어 채팅 답변을 다듬고 논문·보고서·연구계획서의 문체와 용어를 점검합니다.",
     "author": {
         "name": "YouJaeBeom",
@@ -72,7 +72,10 @@ def build() -> Path:
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as bundle:
         for name, data in contents.items():
             bundle.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED)
-    (OUTPUT / "custom-instructions.txt").write_text(f"{CHAT_SCOPE}\n\n{chat}", encoding="utf-8")
+    instructions = (RULES / "account.txt").read_text(encoding="utf-8")
+    if len(instructions) > 1500:
+        raise ValueError("Shorten the account instructions to 1500 characters or fewer")
+    (OUTPUT / "custom-instructions.txt").write_text(instructions, encoding="utf-8")
     (OUTPUT / "project-instructions.md").write_text(f"{chat_body}\n{doc_body_text}", encoding="utf-8")
     return archive
 
